@@ -62,6 +62,15 @@ function handleFinishDraw(): void {
 const selectedPlayerId = ref<string | null>(null);
 const ftTargetA = ref<string>('');
 const ftTargetB = ref<string>('');
+const mobileTab = ref<'grimoire' | 'info' | 'night' | 'logs'>('grimoire');
+
+const showMobileBar = computed(
+  () => store.phase !== 'SETUP' && store.phase !== 'DRAWING'
+);
+
+function selectPlayer(playerId: string): void {
+  selectedPlayerId.value = playerId;
+}
 
 function handleResetGame(): void {
   selectedPlayerId.value = null;
@@ -116,60 +125,75 @@ function teamBadgeClass(roleId: RoleId | null): string {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
-    <div class="max-w-7xl mx-auto space-y-6">
+  <div
+    class="min-h-screen bg-slate-950 text-slate-100 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4 md:p-6"
+    :class="showMobileBar ? 'pb-24 lg:pb-6' : 'pb-[max(1.5rem,env(safe-area-inset-bottom))]'"
+  >
+    <div class="max-w-7xl mx-auto space-y-4 sm:space-y-6">
       <!-- Header / Toolbar -->
       <header
-        class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/80 p-4"
+        class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4"
       >
         <div>
-          <h1 class="text-xl font-bold tracking-wide text-rose-400">
+          <h1 class="text-lg sm:text-xl font-bold tracking-wide text-rose-400">
             血染鐘樓 — 說書人魔典
           </h1>
-          <p class="text-sm text-slate-400 mt-0.5">
+          <p class="text-xs sm:text-sm text-slate-400 mt-0.5 leading-relaxed">
             劇本：<span class="font-semibold text-indigo-300">{{ store.currentScriptMeta.name }}</span>
-            · 階段：<span class="font-semibold text-slate-200">{{ store.phase }}</span>
+            · <span class="font-semibold text-slate-200">{{ store.phase }}</span>
             · Day {{ store.dayCount }}
-            · 存活：<span class="font-semibold text-emerald-400">{{ store.alivePlayers.length }}</span>
-            / {{ store.players.length }}
-            · 快照：<span class="font-semibold text-amber-300">{{ store.history.length }}</span>
-            <span v-if="formattedLastSaved" class="text-emerald-400/90 ml-2">
-              · 已存檔 ({{ formattedLastSaved }})
+            · 存活 <span class="font-semibold text-emerald-400">{{ store.alivePlayers.length }}</span>/{{ store.players.length }}
+            <span v-if="formattedLastSaved" class="text-emerald-400/90 ml-1">
+              · 已存檔 {{ formattedLastSaved }}
             </span>
           </p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <select
-            :value="store.activeScript"
-            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-slate-200"
-            @change="store.switchScript(($event.target as HTMLSelectElement).value as ScriptId)"
-          >
-            <option
-              v-for="script in Object.values(SCRIPT_MAP)"
-              :key="script.id"
-              :value="script.id"
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+          <div class="relative col-span-2 sm:w-auto">
+            <select
+              :value="store.activeScript"
+              class="appearance-none w-full min-h-[40px] bg-slate-950 border border-slate-700 rounded-lg pl-3 pr-9 py-1.5 text-base sm:text-sm text-slate-200 cursor-pointer"
+              @change="store.switchScript(($event.target as HTMLSelectElement).value as ScriptId)"
             >
-              {{ script.name }} ({{ script.roles.length }}角色)
-            </option>
-          </select>
+              <option
+                v-for="script in Object.values(SCRIPT_MAP)"
+                :key="script.id"
+                :value="script.id"
+              >
+                {{ script.name }} ({{ script.roles.length }}角色)
+              </option>
+            </select>
+            <svg
+              class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-300"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                fill-rule="evenodd"
+                d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                clip-rule="evenodd"
+              />
+            </svg>
+          </div>
 
           <button
-            class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-sm font-medium transition cursor-pointer"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs sm:text-sm font-medium transition cursor-pointer"
             :disabled="store.players.length === 0 || store.phase === 'GAME_OVER'"
             @click="store.advancePhase()"
           >
             推進階段
           </button>
           <button
-            class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-sm font-medium transition cursor-pointer"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-xs sm:text-sm font-medium transition cursor-pointer"
             :disabled="!store.canUndo"
             @click="store.undo()"
           >
-            復原上一步 ({{ store.history.length }})
+            復原 ({{ store.history.length }})
           </button>
           <button
-            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/80 text-slate-300 hover:text-rose-100 text-sm font-medium transition cursor-pointer"
+            class="col-span-2 sm:col-span-1 min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/80 text-slate-300 hover:text-rose-100 text-xs sm:text-sm font-medium transition cursor-pointer"
             @click="handleResetGame"
           >
             開新局
@@ -231,11 +255,11 @@ function teamBadgeClass(roleId: RoleId | null): string {
             <input
               v-model="draftNames[idx]"
               type="text"
-              class="flex-1 bg-transparent text-sm text-slate-100 focus:outline-none"
+              class="flex-1 min-w-0 bg-transparent text-base sm:text-sm text-slate-100 focus:outline-none py-1"
               :placeholder="`玩家 ${idx + 1}`"
             />
             <button
-              class="text-xs text-slate-500 hover:text-rose-400 disabled:opacity-30 cursor-pointer"
+              class="min-w-[36px] min-h-[36px] flex items-center justify-center text-sm text-slate-500 hover:text-rose-400 disabled:opacity-30 cursor-pointer"
               :disabled="draftNames.length <= 7"
               title="移除（最少 7 人）"
               @click="removeDraftPlayer(idx)"
@@ -338,10 +362,22 @@ function teamBadgeClass(roleId: RoleId | null): string {
       <!-- Main Grid -->
       <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <!-- Left: Players Grimoire -->
-        <section class="lg:col-span-7 space-y-3">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
-            魔典座位表（點擊玩家查看 InfoHelper）
-          </h2>
+        <section
+          class="lg:col-span-7 space-y-3"
+          :class="mobileTab === 'grimoire' ? 'block' : 'hidden lg:block'"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+              魔典座位表
+            </h2>
+            <button
+              v-if="selectedPlayer"
+              class="lg:hidden text-xs px-2.5 py-1.5 rounded-lg bg-indigo-600/90 text-white font-medium"
+              @click="mobileTab = 'info'"
+            >
+              查看 {{ selectedPlayer.name }} 資訊 →
+            </button>
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div
               v-for="player in store.sortedPlayers"
@@ -353,7 +389,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
                   : 'border-slate-800 bg-slate-900/60 hover:border-slate-700',
                 !player.apparentAlive ? 'opacity-65' : '',
               ]"
-              @click="selectedPlayerId = player.id"
+              @click="selectPlayer(player.id)"
             >
               <div class="flex items-start justify-between gap-2">
                 <div>
@@ -474,7 +510,10 @@ function teamBadgeClass(roleId: RoleId | null): string {
         <!-- Right: Night Death Queue + InfoHelper + Night Queue + Logs -->
         <aside class="lg:col-span-5 space-y-5">
           <!-- Pending Night Deaths Queue -->
-          <div class="rounded-xl border border-purple-800/60 bg-slate-900/80 p-4 space-y-3">
+          <div
+            class="rounded-xl border border-purple-800/60 bg-slate-900/80 p-4 space-y-3"
+            :class="mobileTab === 'night' ? 'block' : 'hidden lg:block'"
+          >
             <div class="flex items-center justify-between">
               <h2 class="text-sm font-semibold uppercase tracking-wider text-purple-300">
                 夜間死亡緩衝佇列 ({{ store.pendingNightDeaths.length }})
@@ -514,7 +553,10 @@ function teamBadgeClass(roleId: RoleId | null): string {
           </div>
 
           <!-- InfoHelper Panel -->
-          <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+          <div
+            class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3"
+            :class="mobileTab === 'info' ? 'block' : 'hidden lg:block'"
+          >
             <h2 class="text-sm font-semibold uppercase tracking-wider text-indigo-300">
               InfoHelper 防呆資訊計算器
             </h2>
@@ -530,7 +572,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
               >
                 <select
                   v-model="ftTargetA"
-                  class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs"
+                  class="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-base sm:text-xs"
                 >
                   <option value="">占卜目標 A</option>
                   <option v-for="p in store.sortedPlayers" :key="p.id" :value="p.id">
@@ -539,7 +581,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 </select>
                 <select
                   v-model="ftTargetB"
-                  class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs"
+                  class="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-base sm:text-xs"
                 >
                   <option value="">占卜目標 B</option>
                   <option v-for="p in store.sortedPlayers" :key="p.id" :value="p.id">
@@ -591,7 +633,10 @@ function teamBadgeClass(roleId: RoleId | null): string {
           </div>
 
           <!-- Night Queue -->
-          <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2.5">
+          <div
+            class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2.5"
+            :class="mobileTab === 'night' ? 'block' : 'hidden lg:block'"
+          >
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
               夜間喚醒順序（{{ store.phase === 'FIRST_NIGHT' ? '首夜' : '他夜' }}）
             </h2>
@@ -613,11 +658,14 @@ function teamBadgeClass(roleId: RoleId | null): string {
           </div>
 
           <!-- Action Log -->
-          <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2">
+          <div
+            class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2"
+            :class="mobileTab === 'logs' ? 'block' : 'hidden lg:block'"
+          >
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
               說書人日誌
             </h2>
-            <div class="max-h-40 overflow-y-auto space-y-1 text-xs font-mono text-slate-400">
+            <div class="max-h-64 lg:max-h-40 overflow-y-auto space-y-1 text-xs font-mono text-slate-400">
               <div v-for="(log, idx) in [...store.actionLog].reverse()" :key="idx">
                 {{ log }}
               </div>
@@ -626,5 +674,48 @@ function teamBadgeClass(roleId: RoleId | null): string {
         </aside>
       </div>
     </div>
+
+    <!-- Mobile Bottom Tab Bar (iPhone / < lg) -->
+    <nav
+      v-if="showMobileBar"
+      class="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-800 bg-slate-900/95 backdrop-blur pb-[env(safe-area-inset-bottom)]"
+    >
+      <div class="grid grid-cols-4">
+        <button
+          class="min-h-[52px] flex flex-col items-center justify-center text-xs font-medium transition"
+          :class="mobileTab === 'grimoire' ? 'text-rose-400' : 'text-slate-400'"
+          @click="mobileTab = 'grimoire'"
+        >
+          <span>魔典 ({{ store.players.length }})</span>
+        </button>
+        <button
+          class="min-h-[52px] flex flex-col items-center justify-center text-xs font-medium transition"
+          :class="mobileTab === 'info' ? 'text-indigo-400' : 'text-slate-400'"
+          @click="mobileTab = 'info'"
+        >
+          <span>資訊計算</span>
+        </button>
+        <button
+          class="relative min-h-[52px] flex flex-col items-center justify-center text-xs font-medium transition"
+          :class="mobileTab === 'night' ? 'text-purple-400' : 'text-slate-400'"
+          @click="mobileTab = 'night'"
+        >
+          <span>夜間順序</span>
+          <span
+            v-if="store.pendingNightDeaths.length > 0"
+            class="absolute top-1.5 right-3 px-1.5 py-0.2 rounded-full bg-purple-600 text-[10px] text-white font-bold"
+          >
+            {{ store.pendingNightDeaths.length }}
+          </span>
+        </button>
+        <button
+          class="min-h-[52px] flex flex-col items-center justify-center text-xs font-medium transition"
+          :class="mobileTab === 'logs' ? 'text-amber-400' : 'text-slate-400'"
+          @click="mobileTab = 'logs'"
+        >
+          <span>日誌</span>
+        </button>
+      </div>
+    </nav>
   </div>
 </template>
