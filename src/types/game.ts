@@ -92,6 +92,7 @@ export interface RoleDefinition<TId extends RoleId = RoleId> {
   script: ScriptId;
   name: string;
   englishName: string;
+  icon: string;
   team: RoleTeam;
   defaultAlignment: Alignment;
   firstNightOrder: number | null;

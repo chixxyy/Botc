@@ -246,6 +246,10 @@ function roleLabel(roleId: RoleId | null): string {
   return roleId ? ROLE_MAP[roleId].name : '未分配';
 }
 
+function roleIcon(roleId: RoleId | null): string {
+  return roleId ? ROLE_MAP[roleId].icon : '❔';
+}
+
 function teamBadgeClass(roleId: RoleId | null): string {
   if (!roleId) return 'bg-slate-800 text-slate-300';
   const team = ROLE_MAP[roleId].team;
@@ -484,7 +488,13 @@ function teamBadgeClass(roleId: RoleId | null): string {
           <div class="text-sm text-slate-400">
             {{ store.currentDrawer.name }}，你抽到的角色是：
           </div>
-          <div class="rounded-xl border border-slate-700 bg-slate-950/80 p-5 space-y-2">
+          <div class="rounded-xl border border-slate-700 bg-slate-950/80 p-5 space-y-3">
+            <div
+              class="w-20 h-20 mx-auto rounded-full flex items-center justify-center text-5xl shadow-inner"
+              :class="teamBadgeClass(drawnRoleDef.id)"
+            >
+              {{ drawnRoleDef.icon }}
+            </div>
             <span
               class="inline-block text-xs px-2.5 py-0.5 rounded-full font-semibold"
               :class="teamBadgeClass(drawnRoleDef.id)"
@@ -594,7 +604,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 class="w-full truncate text-xs font-medium mt-0.5"
                 :class="player.alignment === 'GOOD' ? 'text-sky-200' : 'text-rose-200'"
               >
-                {{ roleLabel(player.trueRole) }}
+                {{ roleIcon(player.trueRole) }} {{ roleLabel(player.trueRole) }}
               </div>
             </button>
           </div>
@@ -646,13 +656,13 @@ function teamBadgeClass(roleId: RoleId | null): string {
                       class="text-xs px-2 py-0.5 rounded-md font-medium"
                       :class="teamBadgeClass(player.trueRole)"
                     >
-                      真實：{{ roleLabel(player.trueRole) }}
+                      真實：{{ roleIcon(player.trueRole) }} {{ roleLabel(player.trueRole) }}
                     </span>
                     <span
                       v-if="player.perceivedRole && player.perceivedRole !== player.trueRole"
                       class="text-xs px-2 py-0.5 rounded-md bg-purple-900/70 text-purple-200 border border-purple-700/60"
                     >
-                      以為：{{ roleLabel(player.perceivedRole) }}
+                      以為：{{ roleIcon(player.perceivedRole) }} {{ roleLabel(player.perceivedRole) }}
                     </span>
                   </div>
                 </div>
@@ -908,7 +918,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 class="text-xs px-2.5 py-1 rounded-lg font-semibold"
                 :class="teamBadgeClass(bluffId)"
               >
-                {{ roleLabel(bluffId) }}
+                {{ roleIcon(bluffId) }} {{ roleLabel(bluffId) }}
               </span>
             </div>
           </div>
@@ -928,7 +938,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 class="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5 text-xs"
               >
                 <div class="flex items-center justify-between font-semibold text-slate-200">
-                  <span>{{ item.role.name }}</span>
+                  <span>{{ item.role.icon }} {{ item.role.name }}</span>
                   <span class="text-indigo-300">
                     {{ item.players.map((p) => p.name).join('、') }}
                   </span>
@@ -1048,13 +1058,13 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 class="text-xs px-2 py-0.5 rounded-md font-medium"
                 :class="teamBadgeClass(selectedPlayer.trueRole)"
               >
-                真實：{{ roleLabel(selectedPlayer.trueRole) }}
+                真實：{{ roleIcon(selectedPlayer.trueRole) }} {{ roleLabel(selectedPlayer.trueRole) }}
               </span>
               <span
                 v-if="selectedPlayer.perceivedRole && selectedPlayer.perceivedRole !== selectedPlayer.trueRole"
                 class="text-xs px-2 py-0.5 rounded-md bg-purple-900/70 text-purple-200 border border-purple-700/60"
               >
-                以為：{{ roleLabel(selectedPlayer.perceivedRole) }}
+                以為：{{ roleIcon(selectedPlayer.perceivedRole) }} {{ roleLabel(selectedPlayer.perceivedRole) }}
               </span>
             </div>
           </div>
@@ -1206,12 +1216,12 @@ function teamBadgeClass(roleId: RoleId | null): string {
             </div>
             <div class="font-bold text-sm text-slate-100 truncate">{{ p.name }}</div>
             <div class="text-xs font-medium text-amber-200">
-              {{ roleLabel(p.trueRole) }}
+              {{ roleIcon(p.trueRole) }} {{ roleLabel(p.trueRole) }}
               <span
                 v-if="p.perceivedRole && p.perceivedRole !== p.trueRole"
                 class="text-purple-300"
               >
-                （以為：{{ roleLabel(p.perceivedRole) }}）
+                （以為：{{ roleIcon(p.perceivedRole) }} {{ roleLabel(p.perceivedRole) }}）
               </span>
             </div>
             <div v-if="p.tokens.length > 0" class="flex flex-wrap gap-1 pt-0.5">
