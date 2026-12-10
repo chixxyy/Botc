@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- 書頁 -->
+  <rect x="14" y="10" width="38" height="46" rx="3" fill="#e7dec8" />
+  <!-- 古書封面 -->
+  <rect x="11" y="7" width="39" height="46" rx="3" fill="#5c3a21" stroke="#3b2313" stroke-width="2" />
+  <!-- 書脊凹痕 -->
+  <line x1="18" y1="8" x2="18" y2="52" stroke="#3b2313" stroke-width="2" />
+  <!-- 簡約封面框線 -->
+  <rect x="22" y="14" width="22" height="32" rx="1.5" fill="none" stroke="#b08952" stroke-width="1.5" stroke-opacity="0.7" />
+  <!-- 書籤緞帶 -->
+  <path d="M27 53 v7 l3.5-2.5 l3.5 2.5 v-7" fill="#8b2635" />
+</svg>

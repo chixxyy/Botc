@@ -124,7 +124,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
       >
         <div>
           <h1 class="text-xl font-bold tracking-wide text-rose-400">
-            血染鐘樓 — 三大劇本說書人魔典核心
+            血染鐘樓 — 說書人魔典
           </h1>
           <p class="text-sm text-slate-400 mt-0.5">
             劇本：<span class="font-semibold text-indigo-300">{{ store.currentScriptMeta.name }}</span>
