@@ -130,6 +130,41 @@ const ftTargetB = ref<string>('');
 const mobileTab = ref<'grimoire' | 'info' | 'night' | 'logs'>('grimoire');
 const isMobileSheetOpen = ref<boolean>(false);
 const isSpyViewOpen = ref<boolean>(false);
+const isGuideOpen = ref<boolean>(false);
+const guidePage = ref<number>(0);
+
+const GUIDE_STEPS = [
+  {
+    icon: '🎭',
+    title: '選劇本與依序盲抽',
+    desc: '選擇劇本並輸入 7–15 位不重複玩家即可盲抽。發牌後劇本會自動鎖定，最後一位抽完需交還魔典給說書人。',
+  },
+  {
+    icon: '🌙',
+    title: '首夜準備與間諜魔典',
+    desc: '首夜自動備好 3 個惡魔偽裝與占卜師紅鯡魚。場上有間諜時，點「👁️ 間諜魔典」給他唯讀查看，不怕被誤觸。',
+  },
+  {
+    icon: '🏷️',
+    title: '上狀態與防呆資訊計算',
+    desc: '點擊玩家即可上中毒、醉酒、瘋狂、保護或轉陣營。資訊計算器會自動檢查健康狀態，並顯示標記效果說明。',
+  },
+  {
+    icon: '💀',
+    title: '死亡佇列與公開宣讀',
+    desc: '夜殺先點「加入夜死佇列」，天亮自動結算免死與陪葬並彈出公告（只唸黃框台詞，切勿唸出黑框內部判定）。',
+  },
+  {
+    icon: '💾',
+    title: '復原與本機自動存檔',
+    desc: '所有關鍵操作皆支援 50 步「復原」，對局進度會即時自動存在裝置中，重新整理也不會遺失。',
+  },
+] as const;
+
+function openGuide(): void {
+  guidePage.value = 0;
+  isGuideOpen.value = true;
+}
 
 const hasSpyInPlay = computed(() =>
   store.players.some((p) => p.trueRole === 'spy')
@@ -367,10 +402,16 @@ function teamBadgeClass(roleId: RoleId | null): string {
             復原 ({{ store.history.length }})
           </button>
           <button
-            class="col-span-2 sm:col-span-1 min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/80 text-slate-300 hover:text-rose-100 text-xs sm:text-sm font-medium transition cursor-pointer"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/80 text-slate-300 hover:text-rose-100 text-xs sm:text-sm font-medium transition cursor-pointer"
             @click="handleResetGame"
           >
             開新局
+          </button>
+          <button
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-950/90 hover:bg-indigo-900 border border-indigo-700/60 text-indigo-200 text-xs sm:text-sm font-medium transition cursor-pointer"
+            @click="openGuide"
+          >
+            📖 說明
           </button>
         </div>
       </header>
@@ -1172,6 +1213,76 @@ function teamBadgeClass(roleId: RoleId | null): string {
               查看資訊計算
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Storyteller Guide Modal (Step-by-Step Carousel) -->
+    <div
+      v-if="isGuideOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4"
+      @click.self="isGuideOpen = false"
+    >
+      <div class="w-full max-w-md rounded-2xl border border-indigo-700/60 bg-slate-900 shadow-2xl overflow-hidden">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-bold text-indigo-300">📖 說書人指南</span>
+            <span class="text-xs text-slate-400">{{ guidePage + 1 }} / {{ GUIDE_STEPS.length }}</span>
+          </div>
+          <button
+            class="min-w-[32px] min-h-[32px] rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center cursor-pointer"
+            @click="isGuideOpen = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="p-6 text-center space-y-4">
+          <div class="w-16 h-16 mx-auto rounded-full bg-indigo-950/80 border border-indigo-700/60 flex items-center justify-center text-4xl">
+            {{ GUIDE_STEPS[guidePage]!.icon }}
+          </div>
+          <h3 class="text-lg font-extrabold text-slate-100">
+            {{ GUIDE_STEPS[guidePage]!.title }}
+          </h3>
+          <p class="text-sm text-slate-300 leading-relaxed min-h-[68px]">
+            {{ GUIDE_STEPS[guidePage]!.desc }}
+          </p>
+
+          <!-- Page Dots -->
+          <div class="flex items-center justify-center gap-1.5 pt-1">
+            <button
+              v-for="(_, idx) in GUIDE_STEPS"
+              :key="idx"
+              class="h-2 rounded-full transition-all cursor-pointer"
+              :class="idx === guidePage ? 'w-6 bg-indigo-400' : 'w-2 bg-slate-700 hover:bg-slate-600'"
+              :aria-label="`第 ${idx + 1} 頁`"
+              @click="guidePage = idx"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 border-t border-slate-800 p-4">
+          <button
+            class="min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-sm font-medium text-slate-200 cursor-pointer"
+            :disabled="guidePage === 0"
+            @click="guidePage--"
+          >
+            ← 上一頁
+          </button>
+          <button
+            v-if="guidePage < GUIDE_STEPS.length - 1"
+            class="min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-bold text-white cursor-pointer"
+            @click="guidePage++"
+          >
+            下一頁 →
+          </button>
+          <button
+            v-else
+            class="min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white cursor-pointer"
+            @click="isGuideOpen = false"
+          >
+            開始帶團
+          </button>
         </div>
       </div>
     </div>
