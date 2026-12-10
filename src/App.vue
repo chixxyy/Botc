@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { PLAYER_COUNT_SETUP, ROLE_MAP, SCRIPT_MAP } from './data/scripts';
-import { isPlayerHealthy, useGameStore } from './stores/gameStore';
+import { isPlayerHealthy, TOKEN_EFFECTS, useGameStore } from './stores/gameStore';
 import type {
   GamePhase,
   RoleId,
@@ -858,6 +858,23 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 >
                   <li v-for="(d, idx) in selectedPlayerInfo.details" :key="idx">{{ d }}</li>
                 </ul>
+
+                <div
+                  v-if="selectedPlayer.tokens.length > 0"
+                  class="mt-2 rounded-lg border border-rose-800/50 bg-rose-950/30 p-2.5 text-xs space-y-1.5"
+                >
+                  <div class="font-semibold text-rose-300">🏷️ 目前標記效果說明：</div>
+                  <div
+                    v-for="tok in selectedPlayer.tokens"
+                    :key="tok.id"
+                    class="text-slate-200 leading-relaxed"
+                  >
+                    <span class="font-semibold text-rose-200">
+                      【{{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）】
+                    </span>
+                    {{ TOKEN_EFFECTS[tok.type] }}
+                  </div>
+                </div>
 
                 <div
                   v-if="selectedPlayerInfo.storytellerNotes.length > 0"

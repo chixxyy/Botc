@@ -26,10 +26,11 @@ import {
   calculateRoleInfo,
   isPlayerHealthy,
   isPlayerMad,
+  TOKEN_EFFECTS,
   type InfoHelperOptions,
 } from '../utils/infoHelper';
 
-export { calculateRoleInfo, isPlayerHealthy, isPlayerMad };
+export { calculateRoleInfo, isPlayerHealthy, isPlayerMad, TOKEN_EFFECTS };
 
 const STORAGE_KEY = 'botc_grimoire_state_v1';
 const MAX_HISTORY_SNAPSHOTS = 50;

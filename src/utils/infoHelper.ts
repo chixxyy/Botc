@@ -1,5 +1,23 @@
 import { ROLE_MAP } from '../data/scripts';
-import type { GameState, InfoHelperResult, Player } from '../types/game';
+import type { GameState, InfoHelperResult, Player, TokenType } from '../types/game';
+
+export const TOKEN_EFFECTS: Record<TokenType, string> = {
+  POISONED: '能力失效，說書人應給予錯誤或任意資訊（若為被動／保護角色，能力同樣失效）。',
+  DRUNK: '能力失效且玩家本人不知情，說書人應給予錯誤資訊（被動／保護能力同樣失效）。',
+  PROTECTED: '今晚不會被惡魔或一般夜間能力殺死（但無法抵擋刺客的強制擊殺）。',
+  MADNESS: '明天白天必須對指定角色保持「瘋狂」表現，若違反則說書人可立即處決該玩家。',
+  RED_HERRING: '占卜師查驗到此玩家時會得到「是（點頭）」，即使他是善良陣營。',
+  EVIL_TWIN: '雙子互認目標：若善良雙子被處決，邪惡陣營立即獲勝；只要雙子皆存活，善良陣營無法獲勝。',
+  BUTLER_MASTER: '此玩家為管家的主人，管家明天只有在主人已投票或同時舉手時才能投票。',
+  VIRGIN_USED: '貞潔者的首次被提名能力已觸發並耗盡，後續被提名不再觸發處決。',
+  SLAYER_USED: '獵手的一次性開槍能力已使用完畢。',
+  GRANDCHILD: '此玩家為祖母的孫子：若惡魔在夜晚殺死他，健康的祖母也會一同死亡。',
+  DEVILS_ADVOCATE: '受魔鬼代言人保護：明天白天若被處決，不會死亡。',
+  PUKKA_POISONED: '受普卡下毒中，能力失效，並將於下一個夜晚死亡且解除毒效。',
+  FOOL_USED: '弄臣的首次免死能力已消耗完畢，下次將正常死亡。',
+  MINSTREL_DRUNK: '因吟遊詩人能力影響，目前處於醉酒狀態至下個黃昏。',
+  ZOMBUUL_FAKE_DEAD: '殭屍已觸發首次假死（真實仍存活、表面已死亡）；若再次死亡將徹底出局。',
+};
 
 export interface InfoHelperOptions {
   /** 占卜師當晚選擇的兩名目標玩家 ID */
