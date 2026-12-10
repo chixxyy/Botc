@@ -33,7 +33,7 @@ import {
 export { calculateRoleInfo, isPlayerHealthy, isPlayerMad, TOKEN_EFFECTS };
 
 const STORAGE_KEY = 'botc_grimoire_state_v1';
-const MAX_HISTORY_SNAPSHOTS = 50;
+const MAX_HISTORY_SNAPSHOTS = 100;
 
 function createId(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
