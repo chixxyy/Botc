@@ -35,7 +35,7 @@ const TOKEN_LABELS: Record<TokenType, string> = {
   RED_HERRING: '紅鯡魚',
   EVIL_TWIN: '雙子',
   BUTLER_MASTER: '管家主人',
-  VIRGIN_USED: '處女已觸發',
+  VIRGIN_USED: '貞潔者已觸發',
   SLAYER_USED: '獵手已開槍',
   GRANDCHILD: '祖母孫子',
   DEVILS_ADVOCATE: '魔鬼代言人',

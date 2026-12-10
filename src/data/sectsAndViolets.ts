@@ -41,7 +41,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: 2,
     otherNightOrder: 3,
     ability: '每個夜晚，選擇一名存活玩家：若他是惡魔，你與他交換角色與陣營，並使他中毒。',
-    storytellerPrompt: '若舞蛇人選中惡魔，互換雙方角色與 alignment，並為原惡魔加上 POISONED（PERMANENT）。',
+    storytellerPrompt: '若舞蛇人選中惡魔，互換雙方的角色與陣營，並為原惡魔加上永久「中毒」標記。',
     isInfoRole: false,
   },
   {
@@ -93,7 +93,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: 14,
     ability: '每個夜晚（除首夜外），你會得知有多少名已死亡的玩家是邪惡的。',
-    storytellerPrompt: '計算目前死亡玩家中陣營為 EVIL 的人數，比出數字。',
+    storytellerPrompt: '計算目前死亡玩家中陣營為「邪惡」的人數，比出數字。',
     isInfoRole: true,
   },
   {
@@ -132,7 +132,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: 1,
     otherNightOrder: 1,
     ability: '每局遊戲限一次，在夜晚選擇一個善良角色：你獲得該角色的能力。若該角色已在場，則該玩家醉酒。',
-    storytellerPrompt: '若哲學家選擇的角色已在場上，替原持有者放上 DRUNK（PERMANENT）標記。',
+    storytellerPrompt: '若哲學家選擇的角色已在場上，替原持有者放上永久「醉酒」標記。',
     isInfoRole: false,
   },
   {
@@ -199,7 +199,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: 8,
     ability: '當你死亡時，會有一名玩家從此醉酒。',
-    storytellerPrompt: '心上人死亡後，選擇一名玩家並為其放上 DRUNK（PERMANENT）標記。',
+    storytellerPrompt: '心上人死亡後，選擇一名玩家並為其放上永久「醉酒」標記。',
     isInfoRole: false,
   },
   {
@@ -225,7 +225,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '當你得知你已死亡時，公開選擇一名存活玩家：如果他是邪惡的，你的陣營落敗。',
-    storytellerPrompt: '被動觸發：呆瓜死亡時必須公開指定一名存活者，若為 EVIL 則邪惡陣營立刻獲勝。',
+    storytellerPrompt: '被動觸發：呆瓜死亡時必須公開指定一名存活者，若為「邪惡」陣營則邪惡陣營立刻獲勝。',
     isInfoRole: false,
   },
 
@@ -240,7 +240,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: 3,
     otherNightOrder: null,
     ability: '你與一名對立陣營的玩家互相知道彼此。若善良雙子被處決，邪惡陣營獲勝；只要你們都存活，善良陣營無法獲勝。',
-    storytellerPrompt: '首夜互認善良雙子（標記 EVIL_TWIN）。處決善良雙子直接判邪惡勝。',
+    storytellerPrompt: '首夜互認善良雙子並放上「雙子」標記。若善良雙子被處決，直接判邪惡陣營獲勝。',
     isInfoRole: false,
   },
   {
@@ -266,7 +266,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: 8,
     otherNightOrder: 4,
     ability: '每個夜晚，選擇一名玩家與一個善良角色：他明天必須對該角色保持「瘋狂」，否則可能會被處決。',
-    storytellerPrompt: '為目標加上 MADNESS（NEXT_DUSK）標記，喚醒目標並展示他必須假扮的善良角色。',
+    storytellerPrompt: '為目標加上「瘋狂」標記（至黃昏），喚醒目標並展示他必須假扮的善良角色。',
     isInfoRole: false,
   },
   {
@@ -279,7 +279,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: 5,
     ability: '每個夜晚（除首夜外），選擇一名玩家與一個角色：他變成該角色。如果因此創造出惡魔，當晚死亡由說書人決定。',
-    storytellerPrompt: '讓麻臉巫婆選取玩家與目標角色並更新其 trueRole / perceivedRole（需通知當事人）。',
+    storytellerPrompt: '讓麻臉巫婆選取玩家與目標角色，並更新其真實與表面角色（需於當晚通知當事人）。',
     isInfoRole: false,
   },
 
@@ -294,7 +294,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: 6,
     ability: '每個夜晚（除首夜外），選擇一名玩家：他死亡。首個被此能力殺死的外來者會成為邪惡的方古，而你代替他死亡。',
-    storytellerPrompt: '若首次擊中外來者，將該外來者轉為 fang_gu 且 alignment 設為 EVIL，並將原方古加入夜間死亡佇列。',
+    storytellerPrompt: '若首次擊中外來者，將該外來者轉為「方古」且陣營設為「邪惡」，並將原方古加入夜間死亡佇列。',
     isInfoRole: false,
   },
   {
@@ -307,7 +307,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: 6,
     ability: '每個夜晚（除首夜外），選擇一名玩家：他死亡。被你殺死的爪牙保留能力，並使一名鄰近的鎮民中毒。',
-    storytellerPrompt: '若亡骨魔殺死爪牙，為該爪牙鄰近一名鎮民放上 POISONED（PERMANENT）標記。',
+    storytellerPrompt: '若亡骨魔殺死爪牙，為該爪牙鄰近一名鎮民放上永久「中毒」標記。',
     isInfoRole: false,
   },
   {
@@ -320,7 +320,7 @@ export const SECTS_AND_VIOLETS_ROLES: RoleDefinition<SectsAndVioletsRoleId>[] = 
     firstNightOrder: null,
     otherNightOrder: 6,
     ability: '每個夜晚（除首夜外），選擇一名玩家：他死亡。與你相鄰的兩名鎮民玩家處於中毒狀態。',
-    storytellerPrompt: '被動效果：持續檢查諾-達鲺左右兩側最近的鎮民玩家並標記 POISONED。',
+    storytellerPrompt: '被動效果：持續檢查諾-達鲺左右兩側最近的鎮民玩家並標記「中毒」。',
     isInfoRole: false,
   },
   {

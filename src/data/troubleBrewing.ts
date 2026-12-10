@@ -103,7 +103,7 @@ export const TROUBLE_BREWING_ROLES: RoleDefinition<TroubleBrewingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 2,
     ability: '每個夜晚（除首夜外），選擇除你以外的一名玩家：他今晚不會被惡魔殺死。',
-    storytellerPrompt: '讓僧侶指向除自己外的一名玩家，為該玩家放上「受保護（PROTECTED）」標記（持續至黃昏）。',
+    storytellerPrompt: '讓僧侶指向除自己外的一名玩家，為該玩家放上「受保護」標記（持續至黎明）。',
     isInfoRole: false,
   },
   {
@@ -122,14 +122,14 @@ export const TROUBLE_BREWING_ROLES: RoleDefinition<TroubleBrewingRoleId>[] = [
   {
     id: 'virgin',
     script: 'TROUBLE_BREWING',
-    name: '處女',
+    name: '貞潔者',
     englishName: 'Virgin',
     team: 'Townsfolk',
     defaultAlignment: 'GOOD',
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '當你首次被提名時，若提名你的玩家是鎮民，他會立刻被處決並結束今天。',
-    storytellerPrompt: '被動能力：處女首次被提名且發起者為鎮民（健康狀態下）時，直接處決提名者並進入黑夜；若已觸發過則標記 VIRGIN_USED。',
+    storytellerPrompt: '被動能力：貞潔者首次被提名且發起者為鎮民（健康狀態下）時，直接處決提名者並進入黑夜；觸發後即失效。',
     isInfoRole: false,
   },
   {
@@ -142,7 +142,7 @@ export const TROUBLE_BREWING_ROLES: RoleDefinition<TroubleBrewingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '每局遊戲限一次，在白天時，你可以公開選擇一名玩家：如果他是惡魔，他立刻死亡。',
-    storytellerPrompt: '白天主動能力：獵手發動後標記 SLAYER_USED；若獵手健康且目標為惡魔（或被視為惡魔的陌客），宣告目標死亡。',
+    storytellerPrompt: '白天主動能力：獵手發動後即耗盡能力；若獵手健康且目標為惡魔（或被視為惡魔的陌客），宣告目標死亡。',
     isInfoRole: false,
   },
   {
@@ -183,7 +183,7 @@ export const TROUBLE_BREWING_ROLES: RoleDefinition<TroubleBrewingRoleId>[] = [
     firstNightOrder: 8,
     otherNightOrder: 9,
     ability: '每個夜晚，選擇除你以外的一名玩家：明天白天你只能在他投票時（或已投票後）才能投票。',
-    storytellerPrompt: '讓管家指向除自己外的一名玩家作為「主人」，放上 BUTLER_MASTER 標記。',
+    storytellerPrompt: '讓管家指向除自己外的一名玩家作為「主人」，為該目標放上「管家主人」標記。',
     isInfoRole: false,
   },
   {
@@ -196,7 +196,7 @@ export const TROUBLE_BREWING_ROLES: RoleDefinition<TroubleBrewingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '你不知道自己是酒鬼。你以為自己是一個鎮民角色，但你的能力其實無效。',
-    storytellerPrompt: '魔典中將其真實角色設為「酒鬼」，並設定他以為的鎮民角色（perceivedRole）；夜間依該假角色喚醒並給予任意資訊。',
+    storytellerPrompt: '魔典中將其真實角色設為「酒鬼」，並設定他以為的鎮民假身份；夜間依該假角色喚醒並給予任意資訊。',
     isInfoRole: false,
   },
   {
@@ -237,7 +237,7 @@ export const TROUBLE_BREWING_ROLES: RoleDefinition<TroubleBrewingRoleId>[] = [
     firstNightOrder: 1,
     otherNightOrder: 1,
     ability: '每個夜晚，選擇一名玩家：他今晚與明天白天處於中毒狀態。',
-    storytellerPrompt: '讓投毒者指向一名玩家，為目標放上「中毒（POISONED）」標記（持續至下個黃昏；若投毒者死亡則毒效立即解除）。',
+    storytellerPrompt: '讓投毒者指向一名玩家，為目標放上「中毒」標記（持續至下個黃昏；若投毒者死亡則毒效立即解除）。',
     isInfoRole: false,
   },
   {

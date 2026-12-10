@@ -15,7 +15,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: 4,
     otherNightOrder: null,
     ability: '在你的首夜，你會得知一名善良玩家與他的角色。如果惡魔殺死了他，你也會死亡。',
-    storytellerPrompt: '首夜指向一名善良玩家並展示其角色，為其加上 GRANDCHILD 標記。若惡魔殺死孫子，將祖母也加入夜間死亡佇列。',
+    storytellerPrompt: '首夜指向一名善良玩家並展示其角色，為其加上「祖母孫子」標記。若惡魔殺死孫子，將祖母也加入夜間死亡佇列。',
     isInfoRole: true,
   },
   {
@@ -28,7 +28,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: 1,
     otherNightOrder: 1,
     ability: '每個夜晚，選擇一名存活玩家：你或他其中一人醉酒，直到下個黃昏。你不會死亡。',
-    storytellerPrompt: '決定水手或目標何者醉酒並放上 DRUNK（NEXT_DUSK）；水手健康時任何死亡（含處決/夜殺）皆無效。',
+    storytellerPrompt: '決定水手或目標何者醉酒並放上「醉酒」標記（至黃昏）；水手健康時任何死亡（含處決與夜殺）皆無效。',
     isInfoRole: false,
   },
   {
@@ -67,7 +67,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 2,
     ability: '每個夜晚（除首夜外），選擇兩名玩家：他們今晚不會死亡，但其中一人醉酒直到下個黃昏。',
-    storytellerPrompt: '為兩名目標放上 PROTECTED（NEXT_DAWN），並擇一放上 DRUNK（NEXT_DUSK）。',
+    storytellerPrompt: '為兩名目標放上「受保護」標記（至黎明），並擇一放上「醉酒」標記（至黃昏）。',
     isInfoRole: false,
   },
   {
@@ -80,7 +80,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 3,
     ability: '每個夜晚（除首夜外），選擇一名玩家並猜測他的角色：如果你猜錯了，你死亡。',
-    storytellerPrompt: '若賭徒猜錯目標角色，將賭徒加入 pendingNightDeaths 佇列。',
+    storytellerPrompt: '若賭徒猜錯目標角色，將賭徒加入夜間死亡佇列。',
     isInfoRole: false,
   },
   {
@@ -93,7 +93,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 10,
     ability: '每個白天，你可以公開發表一個聲明：如果該聲明為真，今晚會有一名玩家死亡。',
-    storytellerPrompt: '若造謠者白天發表的聲明為真且能力健康，於今晚選擇一名玩家加入 pendingNightDeaths。',
+    storytellerPrompt: '若造謠者白天發表的聲明為真且能力健康，於今晚選擇一名玩家加入夜間死亡佇列。',
     isInfoRole: false,
   },
   {
@@ -106,7 +106,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: 2,
     otherNightOrder: 5,
     ability: '每局遊戲限一次，在夜晚選擇一個角色：如果該角色在場，他醉酒 3 天 3 夜。',
-    storytellerPrompt: '若侍臣指定角色在場，為持有者放上 DRUNK（PERMANENT，標註剩餘 3 天）。',
+    storytellerPrompt: '若侍臣指定角色在場，為持有者放上永久「醉酒」標記（備註剩餘 3 天）。',
     isInfoRole: false,
   },
   {
@@ -132,7 +132,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '當爪牙因處決而死亡時，除你以外的所有玩家都會醉酒，直到明天黃昏。',
-    storytellerPrompt: '被動觸發：若白天有爪牙被處決，替場上其他所有玩家加上 MINSTREL_DRUNK（NEXT_DUSK）。',
+    storytellerPrompt: '被動觸發：若白天有爪牙被處決，替場上其他所有玩家加上「詩人醉酒」標記（至黃昏）。',
     isInfoRole: false,
   },
   {
@@ -145,7 +145,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '如果與你相鄰的兩名存活玩家都是善良的，他們不會死亡。',
-    storytellerPrompt: '被動保護：結算死亡時檢查茶藝師左右存活鄰座是否皆為 GOOD，若是則跳過該兩名鄰座的死亡。',
+    storytellerPrompt: '被動保護：結算死亡時檢查茶藝師左右存活鄰座是否皆為「善良」，若是則跳過該兩名鄰座的死亡。',
     isInfoRole: false,
   },
   {
@@ -171,7 +171,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '你第一次將要死亡時，你不會死亡。',
-    storytellerPrompt: '被動免死：若弄臣健康且無 FOOL_USED 標記，抵銷首次死亡並加上 FOOL_USED（PERMANENT）。',
+    storytellerPrompt: '被動免死：若弄臣健康且尚未免死過，抵銷首次死亡並加上永久「弄臣已免死」標記。',
     isInfoRole: false,
   },
 
@@ -199,7 +199,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 13,
     ability: '當你得知你已死亡時，公開選擇一名存活玩家：如果他是善良的，他會在今晚死亡。',
-    storytellerPrompt: '若月之子選中善良玩家，當晚將該玩家加入 pendingNightDeaths。',
+    storytellerPrompt: '若月之子選中善良玩家，當晚將該玩家加入夜間死亡佇列。',
     isInfoRole: false,
   },
   {
@@ -212,7 +212,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: null,
     ability: '每個夜晚，第一個用能力選擇你的玩家會醉酒直到下個黃昏。你會轉變為他的陣營。',
-    storytellerPrompt: '被動觸發：首位對暴徒使用夜間能力者立即醉酒，暴徒的 alignment 改為與施法者相同。',
+    storytellerPrompt: '被動觸發：首位對暴徒使用夜間能力者立即醉酒，暴徒的陣營改為與施法者相同。',
     isInfoRole: false,
   },
   {
@@ -225,7 +225,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: 6,
     otherNightOrder: 7,
     ability: '你以為自己是惡魔，但其實你不是。真惡魔知道你是誰以及你在夜晚選擇了誰。',
-    storytellerPrompt: '以 perceivedRole 假扮惡魔喚醒瘋子並記錄其選擇，隨後告知真正的惡魔。',
+    storytellerPrompt: '以「假惡魔」身份喚醒瘋子並記錄其選擇，隨後告知真正的惡魔。',
     isInfoRole: false,
   },
 
@@ -253,7 +253,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: 5,
     otherNightOrder: 6,
     ability: '每個夜晚，選擇一名存活玩家（與昨晚不同）：如果他明天被處決，他不會死亡。',
-    storytellerPrompt: '為目標放上 DEVILS_ADVOCATE（NEXT_DUSK）標記；明日被處決時免死。',
+    storytellerPrompt: '為目標放上「魔鬼代言人」標記（至黃昏）；明日被處決時免死。',
     isInfoRole: false,
   },
   {
@@ -294,7 +294,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 7,
     ability: '每個夜晚（除首夜外），如果今天白天無人死亡，選擇一名玩家：他死亡。當你第一次死亡時，你其實仍存活，但對外呈現已死亡狀態。',
-    storytellerPrompt: '殭屍首次死亡時：isAlive 保持 true，apparentAlive 設為 false 並加上 ZOMBUUL_FAKE_DEAD 標記。',
+    storytellerPrompt: '殭屍首次死亡時：真實狀態保持存活，表面呈現已死亡並加上「殭屍假死」標記。',
     isInfoRole: false,
   },
   {
@@ -307,7 +307,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: 7,
     otherNightOrder: 7,
     ability: '每個夜晚，選擇一名玩家：他中毒。昨晚被你下毒的玩家會在本晚死亡並恢復健康。',
-    storytellerPrompt: '先將昨晚帶 PUKKA_POISONED 標記的玩家加入死亡佇列並移除毒標記，再為今晚目標加上 PUKKA_POISONED。',
+    storytellerPrompt: '先將昨晚帶「普卡中毒」標記的玩家加入死亡佇列並移除毒標記，再為今晚目標加上「普卡中毒」。',
     isInfoRole: false,
   },
   {
@@ -320,7 +320,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 7,
     ability: '每個夜晚（除首夜外），選擇兩名玩家：他們死亡。你昨晚殺死的一名玩家可能會被反芻復活。',
-    storytellerPrompt: '將兩名目標加入 pendingNightDeaths 佇列；說書人可選擇是否復活昨晚被沙巴洛斯殺死的玩家。',
+    storytellerPrompt: '將兩名目標加入夜間死亡佇列；說書人可選擇是否復活昨晚被沙巴洛斯殺死的玩家。',
     isInfoRole: false,
   },
   {
@@ -333,7 +333,7 @@ export const BAD_MOON_RISING_ROLES: RoleDefinition<BadMoonRisingRoleId>[] = [
     firstNightOrder: null,
     otherNightOrder: 7,
     ability: '每個夜晚（除首夜外），你可以選擇一名玩家：他死亡。如果你昨晚選擇不殺人，你今晚可以選擇三名玩家：他們死亡。',
-    storytellerPrompt: '若珀蓄力（昨晚無人被選），今晚將最多三名目標加入 pendingNightDeaths 佇列。',
+    storytellerPrompt: '若珀蓄力（昨晚無人被選），今晚將最多三名目標加入夜間死亡佇列。',
     isInfoRole: false,
   },
 ];

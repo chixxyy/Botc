@@ -78,7 +78,7 @@ export function calculateRoleInfo(
   if (mad) {
     const madToken = target.tokens.find((t) => t.type === 'MADNESS');
     storytellerNotes.push(
-      `該玩家處於「瘋狂（MADNESS）」狀態${madToken?.note ? `（${madToken.note}）` : ''}：若其白天違反瘋狂條件，說書人可依規則處決之。`
+      `該玩家處於「瘋狂」狀態${madToken?.note ? `（${madToken.note}）` : ''}：若其白天違反瘋狂條件，說書人可依規則處決之。`
     );
   }
 
@@ -124,7 +124,7 @@ export function calculateRoleInfo(
     state.players.some((p) => p.isAlive && p.trueRole === 'vortox');
   if (vortoxInPlay && roleDef.team === 'Townsfolk') {
     storytellerNotes.push(
-      '⚠️ 場上有存活的「渦流（Vortox）」，所有鎮民獲得的資訊必須為錯誤！'
+      '⚠️ 場上有存活的「渦流」，所有鎮民獲得的資訊必須為錯誤！'
     );
   }
 
@@ -356,7 +356,7 @@ export function calculateRoleInfo(
           summary: '請先指定占卜師選擇的兩名玩家，即可自動判斷結果。',
           details: redHerring
             ? [`目前紅鯡魚標記位於：${formatPlayerLabel(redHerring)}`]
-            : ['提醒：場上尚未設定紅鯡魚（RED_HERRING）標記！'],
+            : ['提醒：場上尚未設定「紅鯡魚」標記！'],
           storytellerNotes,
         };
       }
