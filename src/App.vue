@@ -203,27 +203,11 @@ function handleResetGame(): void {
 function handleScriptChange(event: Event): void {
   const selectEl = event.target as HTMLSelectElement;
   const nextScript = selectEl.value as ScriptId;
-  if (nextScript === store.activeScript) return;
-
-  if (store.phase === 'SETUP') {
-    store.switchScript(nextScript);
+  if (store.phase !== 'SETUP' || nextScript === store.activeScript) {
+    selectEl.value = store.activeScript;
     return;
   }
-
-  // 先恢復選單顯示為原本劇本，待確認後再切換
-  selectEl.value = store.activeScript;
-  confirmModal.value = {
-    title: `切換為《${SCRIPT_MAP[nextScript].name}》？`,
-    message: '切換劇本將會清除目前場上的角色分配與對局進度，回到準備名單階段。',
-    confirmText: '確定切換劇本',
-    onConfirm: () => {
-      selectedPlayerId.value = null;
-      isRoleRevealed.value = false;
-      mobileTab.value = 'grimoire';
-      store.switchScript(nextScript);
-      confirmModal.value = null;
-    },
-  };
+  store.switchScript(nextScript);
 }
 
 const formattedLastSaved = computed(() => {
@@ -329,7 +313,9 @@ function teamBadgeClass(roleId: RoleId | null): string {
           <div class="relative col-span-2 sm:w-auto">
             <select
               :value="store.activeScript"
-              class="appearance-none w-full min-h-[40px] bg-slate-950 border border-slate-700 rounded-lg pl-3 pr-9 py-1.5 text-base sm:text-sm text-slate-200 cursor-pointer"
+              :disabled="store.phase !== 'SETUP'"
+              :title="store.phase !== 'SETUP' ? '發牌後不可更改劇本，請點擊「開新局」重選' : '選擇劇本'"
+              class="appearance-none w-full min-h-[40px] bg-slate-950 border border-slate-700 rounded-lg pl-3 pr-9 py-1.5 text-base sm:text-sm text-slate-200 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               @change="handleScriptChange"
             >
               <option
@@ -340,7 +326,15 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 {{ script.name }} ({{ script.roles.length }}角色)
               </option>
             </select>
+            <span
+              v-if="store.phase !== 'SETUP'"
+              class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400"
+              aria-hidden="true"
+            >
+              🔒
+            </span>
             <svg
+              v-else
               class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-300"
               viewBox="0 0 20 20"
               fill="currentColor"

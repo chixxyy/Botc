@@ -443,6 +443,7 @@ export const useGameStore = defineStore('game', () => {
 
   // ==================== Public Actions ====================
   function switchScript(scriptId: ScriptId): void {
+    if (phase.value !== 'SETUP') return;
     if (activeScript.value === scriptId) return;
     saveSnapshot();
     activeScript.value = scriptId;
