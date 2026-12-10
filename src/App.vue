@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { PLAYER_COUNT_SETUP, ROLE_MAP, SCRIPT_MAP } from './data/scripts';
 import {
   isPlayerHealthy,
@@ -9,6 +9,7 @@ import {
 } from './stores/gameStore';
 import type {
   GamePhase,
+  Player,
   RoleId,
   RoleTeam,
   ScriptId,
@@ -243,6 +244,409 @@ const isMobileSheetOpen = ref<boolean>(false);
 const isSpyViewOpen = ref<boolean>(false);
 const isGuideOpen = ref<boolean>(false);
 const guidePage = ref<number>(0);
+const isNightModalMinimized = ref<boolean>(false);
+
+const isNightPhase = computed(
+  () => store.phase === 'FIRST_NIGHT' || store.phase === 'NIGHT'
+);
+
+const showNightGuideModal = computed(
+  () =>
+    isNightPhase.value &&
+    !store.isNightGuideComplete &&
+    !isNightModalMinimized.value &&
+    !store.pendingAnnouncement &&
+    !isSpyViewOpen.value
+);
+
+watch(
+  () => store.phase,
+  (nextPhase) => {
+    if (nextPhase === 'FIRST_NIGHT' || nextPhase === 'NIGHT') {
+      isNightModalMinimized.value = false;
+    }
+  }
+);
+
+function jumpToPlayerFromNightGuide(playerId: string): void {
+  selectedPlayerId.value = playerId;
+  isNightModalMinimized.value = true;
+  if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+    isMobileSheetOpen.value = true;
+  }
+}
+
+function handleCompleteNightAndAdvance(): void {
+  store.nextNightStep();
+  if (store.isNightGuideComplete) {
+    store.advancePhase();
+  }
+}
+
+interface NightTargetConfig {
+  label: string;
+  kind: 'TOKEN' | 'NIGHT_KILL' | 'FORTUNE_TELLER';
+  tokenType?: TokenType;
+  expiresAt?: TokenExpiration;
+  note?: string;
+  excludeSelf?: boolean;
+  aliveOnly?: boolean;
+  maxTargets: number;
+  optional?: boolean;
+  allowDrunkToggle?: boolean;
+}
+
+const NIGHT_TARGET_CONFIG: Partial<Record<RoleId, NightTargetConfig>> = {
+  poisoner: {
+    label: '選擇今晚下毒的對象（毒效持續至明日黃昏）',
+    kind: 'TOKEN',
+    tokenType: 'POISONED',
+    expiresAt: 'NEXT_DUSK',
+    maxTargets: 1,
+  },
+  monk: {
+    label: '選擇今晚保護的對象（不可選自己，免受惡魔殺害至黎明）',
+    kind: 'TOKEN',
+    tokenType: 'PROTECTED',
+    expiresAt: 'NEXT_DAWN',
+    excludeSelf: true,
+    aliveOnly: true,
+    maxTargets: 1,
+  },
+  innkeeper: {
+    label: '選擇今晚保護的 2 位存活玩家（其中 1 位會醉酒）',
+    kind: 'TOKEN',
+    tokenType: 'PROTECTED',
+    expiresAt: 'NEXT_DAWN',
+    aliveOnly: true,
+    maxTargets: 2,
+    allowDrunkToggle: true,
+  },
+  butler: {
+    label: '選擇明天白天投票必須跟隨的主人（不可選自己）',
+    kind: 'TOKEN',
+    tokenType: 'BUTLER_MASTER',
+    expiresAt: 'NEXT_DUSK',
+    excludeSelf: true,
+    maxTargets: 1,
+  },
+  devils_advocate: {
+    label: '選擇明天白天免於處決死亡的存活玩家',
+    kind: 'TOKEN',
+    tokenType: 'DEVILS_ADVOCATE',
+    expiresAt: 'NEXT_DUSK',
+    aliveOnly: true,
+    maxTargets: 1,
+  },
+  grandmother: {
+    label: '選擇孫子（一名善良玩家，若孫子被惡魔殺死則祖母陪葬）',
+    kind: 'TOKEN',
+    tokenType: 'GRANDCHILD',
+    expiresAt: 'PERMANENT',
+    aliveOnly: true,
+    maxTargets: 1,
+  },
+  sailor: {
+    label: '選擇今晚乾杯的存活玩家（自己或對方之一會醉酒）',
+    kind: 'TOKEN',
+    tokenType: 'DRUNK',
+    expiresAt: 'NEXT_DUSK',
+    aliveOnly: true,
+    maxTargets: 1,
+  },
+  courtier: {
+    label: '若使用一次性能力，選擇要使其醉酒 3 天 3 夜的對象',
+    kind: 'TOKEN',
+    tokenType: 'DRUNK',
+    expiresAt: 'PERMANENT',
+    maxTargets: 1,
+    optional: true,
+  },
+  cerenovus: {
+    label: '選擇明天需保持「瘋狂」的對象',
+    kind: 'TOKEN',
+    tokenType: 'MADNESS',
+    expiresAt: 'NEXT_DUSK',
+    maxTargets: 1,
+  },
+  witch: {
+    label: '選擇今晚詛咒的對象（明天若提名將立即死亡）',
+    kind: 'TOKEN',
+    tokenType: 'MADNESS',
+    expiresAt: 'NEXT_DUSK',
+    note: '女巫詛咒',
+    maxTargets: 1,
+  },
+  pukka: {
+    label: '選擇今晚下毒的對象（明晚將死亡；若昨晚有中毒者請一併加入夜死）',
+    kind: 'TOKEN',
+    tokenType: 'PUKKA_POISONED',
+    expiresAt: 'PERMANENT',
+    maxTargets: 1,
+  },
+  fortune_teller: {
+    label: '點選 2 位玩家進行占卜查驗（立即計算合法提示）',
+    kind: 'FORTUNE_TELLER',
+    maxTargets: 2,
+  },
+  imp: {
+    label: '選擇今晚擊殺的對象（加入夜死佇列，天亮統一結算）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+  },
+  zombuul: {
+    label: '選擇今晚擊殺的對象（僅限今天白天無人死亡時可殺）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+    optional: true,
+  },
+  fang_gu: {
+    label: '選擇今晚擊殺的對象（若殺到外來者則跳車轉生）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+  },
+  vigormortis: {
+    label: '選擇今晚擊殺的對象（殺死爪牙可保留其能力並毒鄰近鎮民）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+  },
+  no_dashii: {
+    label: '選擇今晚擊殺的對象（兩側鄰近鎮民持續中毒）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+  },
+  vortox: {
+    label: '選擇今晚擊殺的對象（場上所有鎮民資訊皆為假）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+  },
+  shabaloth: {
+    label: '選擇今晚擊殺的 2 位對象（加入夜死佇列）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 2,
+  },
+  po: {
+    label: '選擇今晚擊殺的對象（蓄力後可選最多 3 位，加入夜死佇列）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 3,
+    optional: true,
+  },
+  assassin: {
+    label: '若使用一次性能力，選擇今晚刺殺的對象（無視保護與免死）',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+    optional: true,
+  },
+  godfather: {
+    label: '若今天白天有外來者死亡，選擇今晚擊殺的對象',
+    kind: 'NIGHT_KILL',
+    maxTargets: 1,
+    optional: true,
+  },
+};
+
+const currentNightTargetConfig = computed(() => {
+  const roleId = store.currentNightStep?.roleId;
+  return roleId ? (NIGHT_TARGET_CONFIG[roleId] ?? null) : null;
+});
+
+const currentNightActor = computed(
+  () => store.currentNightStep?.players[0] ?? null
+);
+
+function isNightTargetSelected(playerId: string): boolean {
+  const cfg = currentNightTargetConfig.value;
+  if (!cfg) return false;
+  if (cfg.kind === 'NIGHT_KILL') {
+    return store.pendingNightDeaths.some((d) => d.targetPlayerId === playerId);
+  }
+  if (cfg.kind === 'FORTUNE_TELLER') {
+    return ftTargetA.value === playerId || ftTargetB.value === playerId;
+  }
+  if (cfg.kind === 'TOKEN' && cfg.tokenType) {
+    const p = store.players.find((pl) => pl.id === playerId);
+    if (!p) return false;
+    return p.tokens.some(
+      (t) =>
+        t.type === cfg.tokenType &&
+        (!currentNightActor.value ||
+          t.sourcePlayerId === currentNightActor.value.id ||
+          t.sourcePlayerId === null)
+    );
+  }
+  return false;
+}
+
+const currentNightSelectedTargets = computed(() =>
+  store.sortedPlayers.filter((p) => isNightTargetSelected(p.id))
+);
+
+const nightStepMissingRequirement = computed<string | null>(() => {
+  const cfg = currentNightTargetConfig.value;
+  const actor = currentNightActor.value;
+  if (!cfg || !actor || !actor.isAlive || cfg.optional || actor.trueRole === 'lunatic') {
+    return null;
+  }
+
+  const eligibleCount = store.sortedPlayers.filter((candidate) => {
+    if (cfg.excludeSelf && candidate.id === actor.id) return false;
+    if (cfg.aliveOnly && !candidate.apparentAlive) return false;
+    return true;
+  }).length;
+
+  const requiredCount = Math.min(cfg.maxTargets, eligibleCount);
+  const currentCount = currentNightSelectedTargets.value.length;
+  if (currentCount < requiredCount) {
+    return `此角色存活時須先選擇 ${requiredCount} 位對象（目前已選 ${currentCount} 位）`;
+  }
+  return null;
+});
+
+function getNightWakeWarning(
+  p: Player,
+  isInfoRole?: boolean
+): { title: string; reasons: string[]; guidance: string } | null {
+  if (isPlayerHealthy(p)) return null;
+
+  const reasons: string[] = [];
+  if (p.trueRole === 'drunk') {
+    reasons.push(`真實身份為「酒鬼」（以為自己是 ${roleLabel(p.perceivedRole)}）`);
+  } else if (p.trueRole === 'lunatic') {
+    reasons.push(`真實身份為「瘋子」（以為自己是 ${roleLabel(p.perceivedRole)}）`);
+  }
+
+  if (p.tokens.some((t) => t.type === 'POISONED' || t.type === 'PUKKA_POISONED')) {
+    reasons.push('身上帶有「中毒」標記');
+  }
+  if (p.tokens.some((t) => t.type === 'DRUNK' || t.type === 'MINSTREL_DRUNK')) {
+    reasons.push('身上帶有「醉酒」標記');
+  }
+
+  let guidance = '請照常請他睜眼並完成動作，但實際能力無效（或給予假資訊）。';
+  if (p.trueRole === 'lunatic') {
+    guidance =
+      '請照常請他睜眼並指出擊殺對象，但切勿加入真實夜死佇列（此為假惡魔行動，稍後由真惡魔決定是否跟殺）。';
+  } else if (isInfoRole) {
+    guidance =
+      '請照常請他睜眼，並給予「假資訊」（可故意給錯人數或錯誤玩家，不可讓他察覺異常）。';
+  }
+
+  return {
+    title: '👁️ 請照常喚醒睜眼！但能力無效／需給假資訊',
+    reasons,
+    guidance,
+  };
+}
+
+const nightFortuneTellerResult = computed(() => {
+  const cfg = currentNightTargetConfig.value;
+  const actor = currentNightActor.value;
+  if (cfg?.kind !== 'FORTUNE_TELLER' || !actor || !ftTargetA.value || !ftTargetB.value) {
+    return null;
+  }
+  return store.getPlayerInfo(actor.id, {
+    fortuneTellerTargets: [ftTargetA.value, ftTargetB.value],
+  });
+});
+
+function toggleNightTarget(targetPlayerId: string): void {
+  const cfg = currentNightTargetConfig.value;
+  const actor = currentNightActor.value;
+  if (!cfg || !actor) return;
+
+  if (cfg.kind === 'FORTUNE_TELLER') {
+    if (ftTargetA.value === targetPlayerId) {
+      ftTargetA.value = ftTargetB.value;
+      ftTargetB.value = '';
+    } else if (ftTargetB.value === targetPlayerId) {
+      ftTargetB.value = '';
+    } else if (!ftTargetA.value) {
+      ftTargetA.value = targetPlayerId;
+    } else if (!ftTargetB.value) {
+      ftTargetB.value = targetPlayerId;
+    } else {
+      ftTargetA.value = ftTargetB.value;
+      ftTargetB.value = targetPlayerId;
+    }
+    return;
+  }
+
+  if (cfg.kind === 'NIGHT_KILL') {
+    const exists = store.pendingNightDeaths.some(
+      (d) => d.targetPlayerId === targetPlayerId
+    );
+    if (exists) {
+      store.removeNightDeath(targetPlayerId);
+      return;
+    }
+    if (cfg.maxTargets === 1) {
+      for (const d of [...store.pendingNightDeaths]) {
+        if (d.sourcePlayerId === actor.id) {
+          store.removeNightDeath(d.targetPlayerId);
+        }
+      }
+    }
+    store.queueNightDeath(
+      targetPlayerId,
+      actor.trueRole,
+      actor.id,
+      `${roleLabel(actor.trueRole)} 夜間擊殺`
+    );
+    return;
+  }
+
+  if (cfg.kind === 'TOKEN' && cfg.tokenType) {
+    const target = store.players.find((p) => p.id === targetPlayerId);
+    if (!target) return;
+    const existing = target.tokens.find(
+      (t) =>
+        t.type === cfg.tokenType &&
+        (t.sourcePlayerId === actor.id || t.sourcePlayerId === null)
+    );
+    if (existing) {
+      store.removeToken(targetPlayerId, existing.id);
+      return;
+    }
+    if (cfg.maxTargets === 1) {
+      for (const p of store.players) {
+        const oldTok = p.tokens.find(
+          (t) => t.type === cfg.tokenType && t.sourcePlayerId === actor.id
+        );
+        if (oldTok) store.removeToken(p.id, oldTok.id);
+      }
+    } else {
+      const currentCount = currentNightSelectedTargets.value.length;
+      if (currentCount >= cfg.maxTargets) {
+        const first = currentNightSelectedTargets.value[0];
+        if (first) {
+          const oldTok = first.tokens.find(
+            (t) => t.type === cfg.tokenType && t.sourcePlayerId === actor.id
+          );
+          if (oldTok) store.removeToken(first.id, oldTok.id);
+        }
+      }
+    }
+    store.applyToken(
+      targetPlayerId,
+      cfg.tokenType,
+      actor.id,
+      cfg.expiresAt ?? 'NEXT_DUSK',
+      cfg.note
+    );
+  }
+}
+
+function toggleInnkeeperDrunk(playerId: string): void {
+  const actor = currentNightActor.value;
+  const p = store.players.find((pl) => pl.id === playerId);
+  if (!p) return;
+  const existing = p.tokens.find((t) => t.type === 'DRUNK');
+  if (existing) {
+    store.removeToken(playerId, existing.id);
+  } else {
+    store.applyToken(playerId, 'DRUNK', actor?.id ?? null, 'NEXT_DUSK', '旅店老闆醉酒');
+  }
+}
 
 const GUIDE_STEPS = [
   {
@@ -517,11 +921,20 @@ function tokenBadgeClass(type: TokenType): string {
           </div>
 
           <button
-            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-xs sm:text-sm font-medium transition cursor-pointer"
-            :disabled="store.players.length === 0 || store.phase === 'GAME_OVER'"
+            class="min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-medium transition cursor-pointer"
+            :disabled="
+              store.players.length === 0 ||
+              store.phase === 'GAME_OVER' ||
+              (isNightPhase && !store.isNightGuideComplete)
+            "
+            :title="
+              isNightPhase && !store.isNightGuideComplete
+                ? '請先依序完成所有夜間喚醒步驟'
+                : '推進至下一階段'
+            "
             @click="store.advancePhase()"
           >
-            推進階段
+            {{ isNightPhase && !store.isNightGuideComplete ? '🔒 推進階段' : '推進階段' }}
           </button>
           <button
             class="min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-xs sm:text-sm font-medium transition cursor-pointer"
@@ -544,6 +957,25 @@ function tokenBadgeClass(type: TokenType): string {
           </button>
         </div>
       </header>
+
+      <!-- Minimized Night Guide Banner -->
+      <div
+        v-if="isNightPhase && !store.isNightGuideComplete && isNightModalMinimized && store.currentNightStep"
+        class="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/60 bg-indigo-950/70 px-4 py-2.5 text-xs sm:text-sm text-indigo-100"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="shrink-0">🌙</span>
+          <span class="font-semibold truncate">
+            夜間引導中（{{ store.nightStepIndex + 1 }}/{{ store.nightGuideSteps.length }}）：{{ store.currentNightStep.icon }} {{ store.currentNightStep.title }}
+          </span>
+        </div>
+        <button
+          class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white shrink-0 cursor-pointer"
+          @click="isNightModalMinimized = false"
+        >
+          回到夜間引導彈窗
+        </button>
+      </div>
 
       <!-- Winner Banner -->
       <div
@@ -1298,24 +1730,44 @@ function tokenBadgeClass(type: TokenType): string {
             class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2.5"
             :class="mobileTab === 'night' ? 'block' : 'hidden lg:block'"
           >
-            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
-              夜間喚醒順序（{{ store.phase === 'FIRST_NIGHT' ? '首夜' : '他夜' }}）
-            </h2>
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+                夜間喚醒順序（{{ store.phase === 'FIRST_NIGHT' ? '首夜' : '他夜' }}）
+              </h2>
+              <button
+                v-if="isNightPhase && !store.isNightGuideComplete"
+                class="text-xs px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                @click="isNightModalMinimized = false"
+              >
+                🌙 引導彈窗 ({{ store.nightStepIndex + 1 }}/{{ store.nightGuideSteps.length }})
+              </button>
+            </div>
             <div class="space-y-2 lg:max-h-48 lg:overflow-y-auto pr-1">
               <div
-                v-for="item in store.currentNightQueue"
-                :key="item.role.id"
-                class="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5 text-xs"
+                v-for="(step, idx) in store.nightGuideSteps"
+                :key="step.id"
+                class="rounded-lg border p-2.5 text-xs transition"
+                :class="
+                  idx === store.nightStepIndex
+                    ? 'bg-indigo-950/60 border-indigo-500 text-slate-100'
+                    : idx < store.nightStepIndex
+                      ? 'bg-slate-950/40 border-slate-800/70 opacity-60'
+                      : 'bg-slate-950/70 border-slate-800'
+                "
               >
                 <div class="flex items-center justify-between font-semibold text-slate-200">
-                  <span>{{ item.role.icon }} {{ item.role.name }}</span>
+                  <span>
+                    <span v-if="idx < store.nightStepIndex" class="text-emerald-400 mr-1">✓</span>
+                    <span v-else-if="idx === store.nightStepIndex" class="text-indigo-400 mr-1">▶</span>
+                    {{ step.icon }} {{ step.title }}
+                  </span>
                   <span class="text-indigo-300">
-                    {{ item.players.map((p) => p.name).join('、') }}
+                    {{ step.players.map((p) => p.name).join('、') }}
                   </span>
                 </div>
-                <p class="text-slate-400 mt-1">{{ item.role.storytellerPrompt }}</p>
+                <p class="text-slate-400 mt-1 whitespace-pre-line">{{ step.prompt }}</p>
                 <button
-                  v-if="item.role.id === 'spy'"
+                  v-if="step.roleId === 'spy'"
                   class="mt-2 w-full min-h-[36px] rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
                   @click="openSpyGrimoire"
                 >
@@ -1684,6 +2136,325 @@ function tokenBadgeClass(type: TokenType): string {
         >
           我看完了，交還給說書人
         </button>
+      </div>
+    </div>
+
+    <!-- Night Step-by-Step Guided Modal (Hard Control) -->
+    <div
+      v-if="showNightGuideModal && store.currentNightStep"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 sm:p-4"
+    >
+      <div
+        class="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-2xl border border-indigo-500/70 bg-slate-900 shadow-2xl overflow-hidden"
+      >
+        <!-- Header & Progress -->
+        <div class="p-4 sm:p-5 border-b border-slate-800 space-y-2.5 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+              {{ store.phase === 'FIRST_NIGHT' ? '首夜喚醒引導' : `第 ${store.dayCount} 夜喚醒引導` }}
+              · 步驟 {{ store.nightStepIndex + 1 }} / {{ store.nightGuideSteps.length }}
+            </span>
+            <button
+              class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              @click="isNightModalMinimized = true"
+            >
+              暫時收合（操作魔典）
+            </button>
+          </div>
+          <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div
+              class="h-full bg-indigo-500 transition-all duration-300"
+              :style="{
+                width: `${((store.nightStepIndex + 1) / Math.max(1, store.nightGuideSteps.length)) * 100}%`,
+              }"
+            />
+          </div>
+        </div>
+
+        <!-- Body -->
+        <div class="p-4 sm:p-5 space-y-4 overflow-y-auto">
+          <div class="flex items-center gap-3">
+            <div class="w-12 h-12 rounded-xl bg-indigo-950/80 border border-indigo-700/60 flex items-center justify-center text-3xl shrink-0">
+              {{ store.currentNightStep.icon }}
+            </div>
+            <div class="min-w-0">
+              <h3 class="text-xl font-extrabold text-slate-100">
+                {{ store.currentNightStep.title }}
+              </h3>
+              <p v-if="store.currentNightStep.ability" class="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                {{ store.currentNightStep.ability }}
+              </p>
+            </div>
+          </div>
+
+          <!-- Storyteller Instruction -->
+          <div class="rounded-xl border border-indigo-600/50 bg-indigo-950/40 p-3.5 space-y-1.5">
+            <div class="text-xs font-semibold text-indigo-300">
+              📋 說書人行動指示：
+            </div>
+            <p class="text-sm text-indigo-100 leading-relaxed whitespace-pre-line">
+              {{ store.currentNightStep.prompt }}
+            </p>
+          </div>
+
+          <!-- First Night Evil Info: Demon Bluffs -->
+          <div
+            v-if="store.currentNightStep.kind === 'EVIL_INFO'"
+            class="rounded-xl border border-rose-700/50 bg-rose-950/30 p-3.5 space-y-2"
+          >
+            <div class="text-xs font-semibold text-rose-300">
+              🎭 惡魔 3 個偽裝身份（請展示給惡魔）：
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <span
+                v-for="bluffId in store.demonBluffs"
+                :key="bluffId"
+                class="text-xs px-2.5 py-1 rounded-lg bg-slate-950 border border-rose-800/60 text-rose-100 font-semibold"
+              >
+                {{ roleIcon(bluffId) }} {{ roleLabel(bluffId) }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Spy Grimoire Shortcut -->
+          <button
+            v-if="store.currentNightStep.roleId === 'spy'"
+            class="w-full min-h-[42px] rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white cursor-pointer"
+            @click="openSpyGrimoire"
+          >
+            👁️ 開啟間諜只讀魔典（遞給間諜看）
+          </button>
+
+          <!-- Target Players -->
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-slate-400">
+              本步驟對應玩家：
+            </div>
+            <div
+              v-for="p in store.currentNightStep.players"
+              :key="p.id"
+              class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-sm font-bold text-slate-100">
+                      #{{ p.seatIndex + 1 }} {{ p.name }}
+                    </span>
+                    <span
+                      class="text-[11px] px-2 py-0.5 rounded-full font-semibold"
+                      :class="
+                        p.alignment === 'EVIL'
+                          ? 'bg-rose-950 text-rose-300 border border-rose-800/60'
+                          : 'bg-sky-950 text-sky-300 border border-sky-800/60'
+                      "
+                    >
+                      {{ p.trueRole ? roleLabel(p.trueRole) : '未知' }}
+                      <template v-if="p.perceivedRole && p.perceivedRole !== p.trueRole">
+                        （以為是 {{ roleLabel(p.perceivedRole) }}）
+                      </template>
+                    </span>
+                    <span
+                      v-if="!p.isAlive"
+                      class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400"
+                    >
+                      已死亡（通常無須喚醒，除非死亡觸發）
+                    </span>
+                  </div>
+                </div>
+                <button
+                  class="text-xs px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 shrink-0 cursor-pointer"
+                  @click="jumpToPlayerFromNightGuide(p.id)"
+                >
+                  操作此玩家
+                </button>
+              </div>
+
+              <div
+                v-if="getNightWakeWarning(p, store.currentNightStep.isInfoRole)"
+                class="rounded-lg border border-amber-500/70 bg-amber-950/60 px-3 py-2.5 text-xs text-amber-100 space-y-1"
+              >
+                <div class="font-bold text-amber-300">
+                  {{ getNightWakeWarning(p, store.currentNightStep.isInfoRole)!.title }}
+                </div>
+                <div
+                  v-for="reason in getNightWakeWarning(p, store.currentNightStep.isInfoRole)!.reasons"
+                  :key="reason"
+                  class="text-amber-200/95"
+                >
+                  • {{ reason }}
+                </div>
+                <div class="text-amber-100 font-medium pt-0.5">
+                  👉 {{ getNightWakeWarning(p, store.currentNightStep.isInfoRole)!.guidance }}
+                </div>
+              </div>
+
+              <div
+                v-if="store.currentNightStep.isInfoRole && p.isAlive && store.currentNightStep.roleId !== 'fortune_teller'"
+                class="rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-2 text-xs text-slate-300"
+              >
+                <span class="font-semibold text-sky-300">💡 資訊提示：</span>
+                {{ store.getPlayerInfo(p.id).summary }}
+              </div>
+            </div>
+          </div>
+
+          <!-- Lunatic Fake Action Notice -->
+          <div
+            v-if="currentNightActor?.trueRole === 'lunatic'"
+            class="rounded-xl border border-amber-600/60 bg-amber-950/40 p-3.5 text-xs text-amber-200 space-y-1"
+          >
+            <div class="font-bold text-amber-300">
+              🤪 瘋子假惡魔行動（不造成真實死亡）
+            </div>
+            <p>
+              請照常喚醒他睜眼並讓他比劃擊殺對象，但無須加入夜死佇列；完成後直接點「下一步」即可。
+            </p>
+          </div>
+
+          <!-- Interactive Target Selection for Ability Roles -->
+          <div
+            v-else-if="currentNightTargetConfig && currentNightActor"
+            class="rounded-xl border border-emerald-700/50 bg-slate-950/90 p-3.5 space-y-3"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-semibold text-emerald-300">
+                🎯 {{ currentNightTargetConfig.label }}
+              </div>
+            </div>
+
+            <!-- Selected Targets Display -->
+            <div class="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs">
+              <span class="text-slate-400">目前使用效果對象：</span>
+              <span
+                v-if="currentNightSelectedTargets.length === 0"
+                class="text-amber-300 font-medium"
+              >
+                尚未選擇（請點擊下方玩家）
+              </span>
+              <span
+                v-else
+                class="text-emerald-300 font-bold"
+              >
+                {{
+                  currentNightSelectedTargets
+                    .map((t) => `#${t.seatIndex + 1} ${t.name}`)
+                    .join('、')
+                }}
+              </span>
+            </div>
+
+            <!-- Innkeeper optional drunk toggle for protected targets -->
+            <div
+              v-if="currentNightTargetConfig.allowDrunkToggle && currentNightSelectedTargets.length > 0"
+              class="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <span class="text-slate-400">指定醉酒對象：</span>
+              <button
+                v-for="t in currentNightSelectedTargets"
+                :key="t.id"
+                type="button"
+                class="px-2.5 py-1 rounded-lg border transition cursor-pointer"
+                :class="
+                  t.tokens.some((tok) => tok.type === 'DRUNK')
+                    ? 'border-amber-500 bg-amber-950/70 text-amber-200 font-semibold'
+                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                "
+                @click="toggleInnkeeperDrunk(t.id)"
+              >
+                🍺 {{ t.name }} {{ t.tokens.some((tok) => tok.type === 'DRUNK') ? '（已醉酒）' : '' }}
+              </button>
+            </div>
+
+            <!-- Fortune Teller Result -->
+            <div
+              v-if="nightFortuneTellerResult"
+              class="rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-2 text-xs text-sky-200"
+            >
+              🔮 <span class="font-semibold">占卜結果：</span>{{ nightFortuneTellerResult.summary }}
+            </div>
+
+            <!-- Candidate Grid -->
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                v-for="candidate in store.sortedPlayers"
+                :key="candidate.id"
+                type="button"
+                :disabled="
+                  (currentNightTargetConfig.excludeSelf && candidate.id === currentNightActor.id) ||
+                  (currentNightTargetConfig.aliveOnly && !candidate.apparentAlive)
+                "
+                class="flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition"
+                :class="
+                  (currentNightTargetConfig.excludeSelf && candidate.id === currentNightActor.id) ||
+                  (currentNightTargetConfig.aliveOnly && !candidate.apparentAlive)
+                    ? 'border-slate-800/70 bg-slate-950/30 opacity-40 cursor-not-allowed'
+                    : isNightTargetSelected(candidate.id)
+                      ? 'border-emerald-500 bg-emerald-950/70 text-emerald-100 ring-1 ring-emerald-500/50 cursor-pointer'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600 cursor-pointer'
+                "
+                @click="toggleNightTarget(candidate.id)"
+              >
+                <span class="truncate font-medium">
+                  #{{ candidate.seatIndex + 1 }} {{ candidate.name }}
+                </span>
+                <span
+                  v-if="currentNightTargetConfig.excludeSelf && candidate.id === currentNightActor.id"
+                  class="text-[10px] text-slate-500 shrink-0"
+                >
+                  自己
+                </span>
+                <span
+                  v-else-if="isNightTargetSelected(candidate.id)"
+                  class="text-emerald-400 font-bold shrink-0"
+                >
+                  ✓
+                </span>
+                <span
+                  v-else-if="!candidate.apparentAlive"
+                  class="text-[10px] text-slate-500 shrink-0"
+                >
+                  已死
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Footer Controls -->
+        <div class="p-4 sm:p-5 border-t border-slate-800 bg-slate-900/95 space-y-2.5 shrink-0">
+          <p
+            v-if="nightStepMissingRequirement"
+            class="text-xs text-amber-300 text-center font-medium"
+          >
+            ⚠️ {{ nightStepMissingRequirement }}
+          </p>
+          <div class="flex items-center gap-2.5">
+            <button
+              class="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-sm font-medium text-slate-200 cursor-pointer"
+              :disabled="store.nightStepIndex === 0"
+              @click="store.prevNightStep()"
+            >
+              ← 上一步
+            </button>
+            <button
+              v-if="store.nightStepIndex + 1 < store.nightGuideSteps.length"
+              class="flex-1 min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-bold text-white transition cursor-pointer"
+              :disabled="nightStepMissingRequirement !== null"
+              @click="store.nextNightStep()"
+            >
+              完成此步驟，下一步 →
+            </button>
+            <button
+              v-else
+              class="flex-1 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-bold text-white transition cursor-pointer"
+              :disabled="nightStepMissingRequirement !== null"
+              @click="handleCompleteNightAndAdvance"
+            >
+              ✅ 完成夜間所有步驟，天亮進入白天
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -173,6 +173,18 @@ export interface DrawSlot {
   alignment: Alignment;
 }
 
+export interface NightGuideStep {
+  id: string;
+  kind: 'EVIL_INFO' | 'ROLE';
+  title: string;
+  icon: string;
+  prompt: string;
+  ability?: string;
+  roleId?: RoleId;
+  isInfoRole?: boolean;
+  players: Player[];
+}
+
 export interface GameSnapshot {
   activeScript: ScriptId;
   phase: GamePhase;
@@ -180,6 +192,7 @@ export interface GameSnapshot {
   players: Player[];
   drawPool: DrawSlot[];
   currentDrawIndex: number;
+  nightStepIndex: number;
   demonBluffs: RoleId[];
   pendingNightDeaths: PendingNightDeath[];
   executedTodayPlayerId: string | null;

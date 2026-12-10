@@ -13,6 +13,7 @@ import type {
   GamePhase,
   GameSnapshot,
   InfoHelperResult,
+  NightGuideStep,
   PendingNightDeath,
   Player,
   RoleId,
@@ -147,6 +148,7 @@ export const useGameStore = defineStore('game', () => {
   const players = ref<Player[]>([]);
   const drawPool = ref<DrawSlot[]>([]);
   const currentDrawIndex = ref<number>(0);
+  const nightStepIndex = ref<number>(0);
   const demonBluffs = ref<RoleId[]>([]);
   const pendingNightDeaths = ref<PendingNightDeath[]>([]);
   const executedTodayPlayerId = ref<string | null>(null);
@@ -165,6 +167,7 @@ export const useGameStore = defineStore('game', () => {
     players: Player[];
     drawPool: DrawSlot[];
     currentDrawIndex: number;
+    nightStepIndex?: number;
     demonBluffs: RoleId[];
     pendingNightDeaths: PendingNightDeath[];
     executedTodayPlayerId: string | null;
@@ -193,6 +196,9 @@ export const useGameStore = defineStore('game', () => {
       if (typeof parsed.currentDrawIndex === 'number') {
         currentDrawIndex.value = parsed.currentDrawIndex;
       }
+      if (typeof parsed.nightStepIndex === 'number') {
+        nightStepIndex.value = parsed.nightStepIndex;
+      }
       if (Array.isArray(parsed.demonBluffs)) demonBluffs.value = parsed.demonBluffs;
       if (Array.isArray(parsed.pendingNightDeaths)) {
         pendingNightDeaths.value = parsed.pendingNightDeaths;
@@ -219,6 +225,7 @@ export const useGameStore = defineStore('game', () => {
         players: players.value,
         drawPool: drawPool.value,
         currentDrawIndex: currentDrawIndex.value,
+        nightStepIndex: nightStepIndex.value,
         demonBluffs: demonBluffs.value,
         pendingNightDeaths: pendingNightDeaths.value,
         executedTodayPlayerId: executedTodayPlayerId.value,
@@ -242,6 +249,7 @@ export const useGameStore = defineStore('game', () => {
     players.value = [];
     drawPool.value = [];
     currentDrawIndex.value = 0;
+    nightStepIndex.value = 0;
     demonBluffs.value = [];
     pendingNightDeaths.value = [];
     executedTodayPlayerId.value = null;
@@ -314,6 +322,54 @@ export const useGameStore = defineStore('game', () => {
       .filter((entry) => entry.players.length > 0);
   });
 
+  const nightGuideSteps = computed<NightGuideStep[]>(() => {
+    if (phase.value !== 'FIRST_NIGHT' && phase.value !== 'NIGHT') return [];
+    const steps: NightGuideStep[] = [];
+
+    if (phase.value === 'FIRST_NIGHT') {
+      const evilPlayers = sortedPlayers.value.filter(
+        (p) => p.alignment === 'EVIL'
+      );
+      if (evilPlayers.length > 0) {
+        steps.push({
+          id: 'first-night-evil-info',
+          kind: 'EVIL_INFO',
+          title: '爪牙與惡魔相認（首夜資訊）',
+          icon: '😈',
+          prompt:
+            '1) 喚醒所有爪牙，指出誰是惡魔（若場上有瘋子，惡魔需被告知但爪牙不需認瘋子）。\n2) 喚醒惡魔，指出誰是爪牙，並展示下方的 3 個惡魔偽裝身份。',
+          players: evilPlayers,
+        });
+      }
+    }
+
+    for (const entry of currentNightQueue.value) {
+      steps.push({
+        id: `role-${entry.role.id}`,
+        kind: 'ROLE',
+        title: entry.role.name,
+        icon: entry.role.icon,
+        prompt: entry.role.storytellerPrompt,
+        ability: entry.role.ability,
+        roleId: entry.role.id,
+        isInfoRole: entry.role.isInfoRole,
+        players: entry.players,
+      });
+    }
+
+    return steps;
+  });
+
+  const currentNightStep = computed<NightGuideStep | null>(() => {
+    if (phase.value !== 'FIRST_NIGHT' && phase.value !== 'NIGHT') return null;
+    return nightGuideSteps.value[nightStepIndex.value] ?? null;
+  });
+
+  const isNightGuideComplete = computed<boolean>(() => {
+    if (phase.value !== 'FIRST_NIGHT' && phase.value !== 'NIGHT') return true;
+    return nightStepIndex.value >= nightGuideSteps.value.length;
+  });
+
   const currentDrawer = computed<Player | null>(() => {
     if (phase.value !== 'DRAWING') return null;
     return sortedPlayers.value[currentDrawIndex.value] ?? null;
@@ -348,6 +404,7 @@ export const useGameStore = defineStore('game', () => {
       players: players.value,
       drawPool: drawPool.value,
       currentDrawIndex: currentDrawIndex.value,
+      nightStepIndex: nightStepIndex.value,
       demonBluffs: demonBluffs.value,
       pendingNightDeaths: pendingNightDeaths.value,
       executedTodayPlayerId: executedTodayPlayerId.value,
@@ -372,6 +429,7 @@ export const useGameStore = defineStore('game', () => {
     players.value = prev.players;
     drawPool.value = prev.drawPool;
     currentDrawIndex.value = prev.currentDrawIndex;
+    nightStepIndex.value = prev.nightStepIndex ?? 0;
     demonBluffs.value = prev.demonBluffs ?? [];
     pendingNightDeaths.value = prev.pendingNightDeaths;
     executedTodayPlayerId.value = prev.executedTodayPlayerId;
@@ -630,6 +688,19 @@ export const useGameStore = defineStore('game', () => {
     appendLog(`夜間死亡佇列新增：${target.name}（來源：${reason}）`);
   }
 
+  function removeNightDeath(targetPlayerId: string): void {
+    const exists = pendingNightDeaths.value.some(
+      (d) => d.targetPlayerId === targetPlayerId
+    );
+    if (!exists) return;
+    saveSnapshot();
+    pendingNightDeaths.value = pendingNightDeaths.value.filter(
+      (d) => d.targetPlayerId !== targetPlayerId
+    );
+    const target = findPlayer(targetPlayerId);
+    if (target) appendLog(`將 ${target.name} 移出夜間死亡佇列`);
+  }
+
   function toggleNightDeathPrevented(
     deathId: string,
     prevented: boolean,
@@ -737,11 +808,34 @@ export const useGameStore = defineStore('game', () => {
     pendingAnnouncement.value = null;
   }
 
+  function nextNightStep(): void {
+    if (phase.value !== 'FIRST_NIGHT' && phase.value !== 'NIGHT') return;
+    if (nightStepIndex.value < nightGuideSteps.value.length) {
+      saveSnapshot();
+      nightStepIndex.value += 1;
+    }
+  }
+
+  function prevNightStep(): void {
+    if (phase.value !== 'FIRST_NIGHT' && phase.value !== 'NIGHT') return;
+    if (nightStepIndex.value > 0) {
+      saveSnapshot();
+      nightStepIndex.value -= 1;
+    }
+  }
+
   function advancePhase(): void {
     if (phase.value === 'GAME_OVER') return;
+    if (
+      (phase.value === 'FIRST_NIGHT' || phase.value === 'NIGHT') &&
+      !isNightGuideComplete.value
+    ) {
+      throw new Error('請先依序完成所有夜間喚醒步驟，才能天亮進入白天');
+    }
     saveSnapshot();
 
     if (phase.value === 'SETUP') {
+      nightStepIndex.value = 0;
       phase.value = 'FIRST_NIGHT';
       appendLog('進入首夜');
       return;
@@ -760,6 +854,7 @@ export const useGameStore = defineStore('game', () => {
       }
       clearExpiredTokens('NEXT_DAWN');
       dayCount.value += 1;
+      nightStepIndex.value = 0;
       executedTodayPlayerId.value = null;
       phase.value = 'DAY';
       appendLog(`天亮了，進入第 ${dayCount.value} 天白天`);
@@ -794,6 +889,7 @@ export const useGameStore = defineStore('game', () => {
 
       clearExpiredTokens('NEXT_DUSK');
       pendingAnnouncement.value = null;
+      nightStepIndex.value = 0;
       phase.value = 'NIGHT';
       appendLog(`黃昏降臨（已清除 NEXT_DUSK 標記），進入第 ${dayCount.value} 夜`);
     }
@@ -1265,6 +1361,7 @@ export const useGameStore = defineStore('game', () => {
 
     drawPool.value = [];
     currentDrawIndex.value = 0;
+    nightStepIndex.value = 0;
     demonBluffs.value = generateDemonBluffs();
     autoAssignRedHerring();
     phase.value = 'FIRST_NIGHT';
@@ -1279,6 +1376,7 @@ export const useGameStore = defineStore('game', () => {
     players,
     drawPool,
     currentDrawIndex,
+    nightStepIndex,
     demonBluffs,
     pendingNightDeaths,
     executedTodayPlayerId,
@@ -1295,6 +1393,9 @@ export const useGameStore = defineStore('game', () => {
     alivePlayers,
     apparentAlivePlayers,
     currentNightQueue,
+    nightGuideSteps,
+    currentNightStep,
+    isNightGuideComplete,
     currentDrawer,
     currentDrawSlot,
     isDrawComplete,
@@ -1314,9 +1415,12 @@ export const useGameStore = defineStore('game', () => {
     finishDrawAndStartFirstNight,
     autoAssignRedHerring,
     queueNightDeath,
+    removeNightDeath,
     toggleNightDeathPrevented,
     resolveDawnDeaths,
     dismissAnnouncement,
+    nextNightStep,
+    prevNightStep,
     advancePhase,
     applyToken,
     removeToken,
