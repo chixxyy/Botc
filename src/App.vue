@@ -212,7 +212,10 @@ function inspectPlayerInfoFromSheet(): void {
   mobileTab.value = 'info';
 }
 
-function executeResetGame(): void {
+function executeResetGame(keepNames = true): void {
+  if (keepNames && store.players.length >= 7) {
+    draftNames.value = store.sortedPlayers.map((p) => p.name);
+  }
   selectedPlayerId.value = null;
   isRoleRevealed.value = false;
   mobileTab.value = 'grimoire';
@@ -412,14 +415,20 @@ function teamBadgeClass(roleId: RoleId | null): string {
       <!-- Winner Banner -->
       <div
         v-if="store.winner"
-        class="rounded-xl border p-4 font-semibold"
+        class="shrink-0 flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 sm:p-4 font-semibold"
         :class="
           store.winner === 'GOOD'
             ? 'border-sky-500/60 bg-sky-950/60 text-sky-200'
             : 'border-rose-500/60 bg-rose-950/60 text-rose-200'
         "
       >
-        遊戲結束：{{ store.winReason }}
+        <span>遊戲結束：{{ store.winReason }}</span>
+        <button
+          class="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs sm:text-sm font-bold text-white shrink-0 cursor-pointer"
+          @click="executeResetGame(true)"
+        >
+          🔁 再來一局（保留名單）
+        </button>
       </div>
 
       <!-- Setup Phase: 7-15 Player Names & Start Draw -->
