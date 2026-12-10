@@ -128,6 +128,7 @@ const selectedPlayerId = ref<string | null>(null);
 const ftTargetA = ref<string>('');
 const ftTargetB = ref<string>('');
 const mobileTab = ref<'grimoire' | 'info' | 'night' | 'logs'>('grimoire');
+const isMobileSheetOpen = ref<boolean>(false);
 
 const confirmModal = ref<{
   title: string;
@@ -142,6 +143,16 @@ const showMobileBar = computed(
 
 function selectPlayer(playerId: string): void {
   selectedPlayerId.value = playerId;
+}
+
+function openMobilePlayerSheet(playerId: string): void {
+  selectedPlayerId.value = playerId;
+  isMobileSheetOpen.value = true;
+}
+
+function inspectPlayerInfoFromSheet(): void {
+  isMobileSheetOpen.value = false;
+  mobileTab.value = 'info';
 }
 
 function executeResetGame(): void {
@@ -506,15 +517,51 @@ function teamBadgeClass(roleId: RoleId | null): string {
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
               魔典座位表
             </h2>
+            <span class="lg:hidden text-[11px] text-slate-400">
+              <span class="text-sky-400">■ 善良</span> · <span class="text-rose-400">■ 邪惡</span> · 點擊操作
+            </span>
+          </div>
+
+          <!-- Mobile Compact Player Buttons (< lg): 3-col grid fits 15 players easily -->
+          <div class="grid grid-cols-3 sm:grid-cols-4 gap-2 lg:hidden">
             <button
-              v-if="selectedPlayer"
-              class="lg:hidden text-xs px-2.5 py-1.5 rounded-lg bg-indigo-600/90 text-white font-medium"
-              @click="mobileTab = 'info'"
+              v-for="player in store.sortedPlayers"
+              :key="player.id"
+              class="relative flex flex-col items-start justify-between rounded-xl border p-2.5 text-left transition min-h-[72px] cursor-pointer"
+              :class="[
+                player.alignment === 'GOOD'
+                  ? 'border-sky-600/60 bg-sky-950/35'
+                  : 'border-rose-600/70 bg-rose-950/40',
+                selectedPlayerId === player.id ? 'ring-2 ring-indigo-400' : '',
+                !player.apparentAlive ? 'opacity-50' : '',
+              ]"
+              @click="openMobilePlayerSheet(player.id)"
             >
-              查看 {{ selectedPlayer.name }} 資訊 →
+              <div class="flex items-center justify-between w-full gap-1">
+                <span class="text-[11px] font-mono text-slate-400">#{{ player.seatIndex + 1 }}</span>
+                <div class="flex items-center gap-1">
+                  <span
+                    v-if="player.tokens.length > 0"
+                    class="w-2 h-2 rounded-full bg-amber-400"
+                    :title="`有 ${player.tokens.length} 個狀態`"
+                  />
+                  <span v-if="!player.apparentAlive" class="text-[11px]">💀</span>
+                </div>
+              </div>
+              <div class="w-full truncate text-sm font-bold text-slate-100 mt-0.5">
+                {{ player.name }}
+              </div>
+              <div
+                class="w-full truncate text-xs font-medium mt-0.5"
+                :class="player.alignment === 'GOOD' ? 'text-sky-200' : 'text-rose-200'"
+              >
+                {{ roleLabel(player.trueRole) }}
+              </div>
             </button>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+          <!-- Desktop Detailed Cards (lg+) -->
+          <div class="hidden lg:grid lg:grid-cols-2 gap-3">
             <div
               v-for="player in store.sortedPlayers"
               :key="player.id"
@@ -895,6 +942,166 @@ function teamBadgeClass(roleId: RoleId | null): string {
         </button>
       </div>
     </nav>
+
+    <!-- Mobile Player Action Sheet (< lg) -->
+    <div
+      v-if="isMobileSheetOpen && selectedPlayer"
+      class="lg:hidden fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 backdrop-blur-sm"
+      @click.self="isMobileSheetOpen = false"
+    >
+      <div
+        class="w-full rounded-t-2xl border-t border-slate-700 bg-slate-900 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 max-h-[85vh] overflow-y-auto shadow-2xl"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-mono text-slate-400">#{{ selectedPlayer.seatIndex + 1 }}</span>
+              <span class="text-lg font-bold text-slate-100">{{ selectedPlayer.name }}</span>
+              <span
+                class="text-xs px-2 py-0.5 rounded font-semibold"
+                :class="
+                  selectedPlayer.alignment === 'GOOD'
+                    ? 'bg-sky-950 text-sky-300 border border-sky-700'
+                    : 'bg-rose-950 text-rose-300 border border-rose-700'
+                "
+              >
+                {{ selectedPlayer.alignment === 'GOOD' ? '善良' : '邪惡' }}
+              </span>
+              <span
+                v-if="!selectedPlayer.isAlive"
+                class="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300"
+              >
+                死亡 {{ selectedPlayer.hasGhostVote ? '(有幽靈票)' : '(無票)' }}
+              </span>
+              <span
+                v-else-if="!selectedPlayer.apparentAlive"
+                class="text-xs px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-700"
+              >
+                假死中
+              </span>
+            </div>
+            <div class="mt-2 flex flex-wrap gap-1.5">
+              <span
+                class="text-xs px-2 py-0.5 rounded-md font-medium"
+                :class="teamBadgeClass(selectedPlayer.trueRole)"
+              >
+                真實：{{ roleLabel(selectedPlayer.trueRole) }}
+              </span>
+              <span
+                v-if="selectedPlayer.perceivedRole && selectedPlayer.perceivedRole !== selectedPlayer.trueRole"
+                class="text-xs px-2 py-0.5 rounded-md bg-purple-900/70 text-purple-200 border border-purple-700/60"
+              >
+                以為：{{ roleLabel(selectedPlayer.perceivedRole) }}
+              </span>
+            </div>
+          </div>
+          <button
+            class="min-w-[36px] min-h-[36px] rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center cursor-pointer"
+            @click="isMobileSheetOpen = false"
+          >
+            ✕
+          </button>
+        </div>
+
+        <!-- Active Tokens -->
+        <div class="space-y-1.5">
+          <div class="text-xs font-semibold text-slate-400">目前狀態標記（點擊移除）</div>
+          <div v-if="selectedPlayer.tokens.length === 0" class="text-xs text-slate-500">
+            無任何狀態標記
+          </div>
+          <div v-else class="flex flex-wrap gap-1.5">
+            <button
+              v-for="tok in selectedPlayer.tokens"
+              :key="tok.id"
+              class="min-h-[34px] text-xs px-2.5 py-1 rounded-lg bg-rose-950/90 border border-rose-700/60 text-rose-200 cursor-pointer"
+              @click="store.removeToken(selectedPlayer.id, tok.id)"
+            >
+              {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）×
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Status & Actions -->
+        <div class="space-y-2">
+          <div class="text-xs font-semibold text-slate-400">上狀態與操作</div>
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              class="min-h-[42px] text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium cursor-pointer"
+              @click="quickApplyToken(selectedPlayer.id, 'POISONED', 'NEXT_DUSK')"
+            >
+              +中毒
+            </button>
+            <button
+              class="min-h-[42px] text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium cursor-pointer"
+              @click="quickApplyToken(selectedPlayer.id, 'DRUNK', 'NEXT_DUSK')"
+            >
+              +醉酒
+            </button>
+            <button
+              class="min-h-[42px] text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-200 font-medium cursor-pointer"
+              @click="quickApplyToken(selectedPlayer.id, 'MADNESS', 'NEXT_DUSK')"
+            >
+              +瘋狂
+            </button>
+            <button
+              class="min-h-[42px] text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-200 font-medium cursor-pointer"
+              @click="quickApplyToken(selectedPlayer.id, 'PROTECTED', 'NEXT_DAWN')"
+            >
+              +保護
+            </button>
+            <button
+              class="min-h-[42px] text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-indigo-200 font-medium cursor-pointer"
+              @click="store.flipAlignment(selectedPlayer.id)"
+            >
+              轉陣營
+            </button>
+            <button
+              v-if="selectedPlayer.apparentAlive"
+              class="min-h-[42px] text-xs rounded-xl bg-rose-900/80 hover:bg-rose-800 text-rose-100 font-medium cursor-pointer"
+              @click="store.executePlayer(selectedPlayer.id); isMobileSheetOpen = false"
+            >
+              處決
+            </button>
+            <button
+              v-else
+              class="min-h-[42px] text-xs rounded-xl bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 font-medium cursor-pointer"
+              @click="store.revivePlayer(selectedPlayer.id)"
+            >
+              復活
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button
+              v-if="selectedPlayer.apparentAlive"
+              class="min-h-[44px] text-xs rounded-xl bg-purple-900/80 hover:bg-purple-800 disabled:opacity-40 text-purple-100 font-semibold cursor-pointer"
+              :disabled="store.pendingNightDeaths.some((d) => d.targetPlayerId === selectedPlayer!.id)"
+              @click="store.queueNightDeath(selectedPlayer.id, null, null, '惡魔夜間攻擊')"
+            >
+              {{
+                store.pendingNightDeaths.some((d) => d.targetPlayerId === selectedPlayer!.id)
+                  ? '已在夜死佇列'
+                  : '加入夜死佇列'
+              }}
+            </button>
+            <button
+              v-else-if="selectedPlayer.hasGhostVote"
+              class="min-h-[44px] text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+              @click="store.useGhostVote(selectedPlayer.id)"
+            >
+              使用幽靈票
+            </button>
+            <button
+              class="min-h-[44px] text-xs rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+              :class="!selectedPlayer.apparentAlive && !selectedPlayer.hasGhostVote ? 'col-span-2' : ''"
+              @click="inspectPlayerInfoFromSheet"
+            >
+              查看資訊計算
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Storyteller Announcement Modal (Auto-Popup) -->
     <div
