@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { PLAYER_COUNT_SETUP, ROLE_MAP, SCRIPT_MAP } from './data/scripts';
-import { useGameStore } from './stores/gameStore';
+import { isPlayerHealthy, useGameStore } from './stores/gameStore';
 import type {
   GamePhase,
   RoleId,
@@ -129,6 +129,28 @@ const ftTargetA = ref<string>('');
 const ftTargetB = ref<string>('');
 const mobileTab = ref<'grimoire' | 'info' | 'night' | 'logs'>('grimoire');
 const isMobileSheetOpen = ref<boolean>(false);
+const isSpyViewOpen = ref<boolean>(false);
+
+const hasSpyInPlay = computed(() =>
+  store.players.some((p) => p.trueRole === 'spy')
+);
+
+function openSpyGrimoire(): void {
+  const spy = store.players.find((p) => p.trueRole === 'spy');
+  if (spy && !isPlayerHealthy(spy)) {
+    confirmModal.value = {
+      title: '⚠️ 間諜目前中毒／醉酒',
+      message: `${spy.name}（間諜）目前處於中毒或醉酒狀態，能力無效，依規則不能查看真實魔典（或可由說書人自行給予假魔典）。確定仍要開啟嗎？`,
+      confirmText: '仍要開啟只讀魔典',
+      onConfirm: () => {
+        isSpyViewOpen.value = true;
+        confirmModal.value = null;
+      },
+    };
+    return;
+  }
+  isSpyViewOpen.value = true;
+}
 
 const confirmModal = ref<{
   title: string;
@@ -531,9 +553,18 @@ function teamBadgeClass(roleId: RoleId | null): string {
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
               魔典座位表
             </h2>
-            <span class="lg:hidden text-[11px] text-slate-400">
-              <span class="text-sky-400">■ 善良</span> · <span class="text-rose-400">■ 邪惡</span> · 點擊操作
-            </span>
+            <div class="flex items-center gap-2">
+              <button
+                v-if="hasSpyInPlay"
+                class="text-xs px-2.5 py-1 rounded-lg bg-indigo-600/85 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                @click="openSpyGrimoire"
+              >
+                👁️ 間諜魔典
+              </button>
+              <span class="lg:hidden text-[11px] text-slate-400">
+                <span class="text-sky-400">■ 善良</span> · <span class="text-rose-400">■ 邪惡</span>
+              </span>
+            </div>
           </div>
 
           <!-- Mobile Compact Player Buttons (< lg): 3-col grid fits 15 players easily -->
@@ -892,6 +923,13 @@ function teamBadgeClass(roleId: RoleId | null): string {
                   </span>
                 </div>
                 <p class="text-slate-400 mt-1">{{ item.role.storytellerPrompt }}</p>
+                <button
+                  v-if="item.role.id === 'spy'"
+                  class="mt-2 w-full min-h-[36px] rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
+                  @click="openSpyGrimoire"
+                >
+                  👁️ 開啟間諜只讀魔典（遞給間諜看）
+                </button>
               </div>
             </div>
           </div>
@@ -1114,6 +1152,75 @@ function teamBadgeClass(roleId: RoleId | null): string {
             </button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Spy Read-Only Grimoire Modal -->
+    <div
+      v-if="isSpyViewOpen"
+      class="fixed inset-0 z-50 flex flex-col bg-slate-950 text-slate-100 p-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+    >
+      <div class="max-w-3xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-3">
+        <div class="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h3 class="text-lg font-bold text-indigo-300">👁️ 間諜只讀魔典</h3>
+            <p class="text-xs text-slate-400">僅供間諜查閱場上角色與標記，所有操作已鎖定</p>
+          </div>
+          <span class="text-xs px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300">
+            唯讀模式
+          </span>
+        </div>
+
+        <div class="flex-1 min-h-0 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-2.5 content-start pr-1">
+          <div
+            v-for="p in store.sortedPlayers"
+            :key="p.id"
+            class="rounded-xl border p-2.5 space-y-1.5"
+            :class="[
+              p.alignment === 'GOOD'
+                ? 'border-sky-700/60 bg-sky-950/30'
+                : 'border-rose-700/70 bg-rose-950/35',
+              !p.apparentAlive ? 'opacity-55' : '',
+            ]"
+          >
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-mono text-slate-400">#{{ p.seatIndex + 1 }}</span>
+              <span
+                class="font-semibold"
+                :class="p.alignment === 'GOOD' ? 'text-sky-300' : 'text-rose-300'"
+              >
+                {{ p.alignment === 'GOOD' ? '善良' : '邪惡' }}
+                {{ !p.apparentAlive ? '💀' : '' }}
+              </span>
+            </div>
+            <div class="font-bold text-sm text-slate-100 truncate">{{ p.name }}</div>
+            <div class="text-xs font-medium text-amber-200">
+              {{ roleLabel(p.trueRole) }}
+              <span
+                v-if="p.perceivedRole && p.perceivedRole !== p.trueRole"
+                class="text-purple-300"
+              >
+                （以為：{{ roleLabel(p.perceivedRole) }}）
+              </span>
+            </div>
+            <div v-if="p.tokens.length > 0" class="flex flex-wrap gap-1 pt-0.5">
+              <span
+                v-for="tok in p.tokens"
+                :key="tok.id"
+                class="text-[10px] px-1.5 py-0.5 rounded bg-rose-950 border border-rose-700/60 text-rose-200"
+              >
+                {{ TOKEN_LABELS[tok.type] }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          class="shrink-0 w-full min-h-[48px] rounded-xl bg-indigo-600 hover:bg-indigo-500 font-bold text-base text-white cursor-pointer"
+          @click="isSpyViewOpen = false"
+        >
+          我看完了，交還給說書人
+        </button>
       </div>
     </div>
 
