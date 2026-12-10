@@ -404,7 +404,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
             class="min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-950/90 hover:bg-indigo-900 border border-indigo-700/60 text-indigo-200 text-xs sm:text-sm font-medium transition cursor-pointer"
             @click="openGuide"
           >
-            📖 說明
+            說明
           </button>
         </div>
       </header>
