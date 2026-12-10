@@ -64,6 +64,13 @@ const ftTargetA = ref<string>('');
 const ftTargetB = ref<string>('');
 const mobileTab = ref<'grimoire' | 'info' | 'night' | 'logs'>('grimoire');
 
+const confirmModal = ref<{
+  title: string;
+  message: string;
+  confirmText: string;
+  onConfirm: () => void;
+} | null>(null);
+
 const showMobileBar = computed(
   () => store.phase !== 'SETUP' && store.phase !== 'DRAWING'
 );
@@ -72,10 +79,53 @@ function selectPlayer(playerId: string): void {
   selectedPlayerId.value = playerId;
 }
 
-function handleResetGame(): void {
+function executeResetGame(): void {
   selectedPlayerId.value = null;
   isRoleRevealed.value = false;
+  mobileTab.value = 'grimoire';
   store.resetGame();
+}
+
+function handleResetGame(): void {
+  if (store.phase === 'SETUP') {
+    executeResetGame();
+    return;
+  }
+  confirmModal.value = {
+    title: '確認開新局？',
+    message: '目前的對局進度、玩家角色與本機存檔將會全部清除且無法復原。',
+    confirmText: '確定開新局',
+    onConfirm: () => {
+      executeResetGame();
+      confirmModal.value = null;
+    },
+  };
+}
+
+function handleScriptChange(event: Event): void {
+  const selectEl = event.target as HTMLSelectElement;
+  const nextScript = selectEl.value as ScriptId;
+  if (nextScript === store.activeScript) return;
+
+  if (store.phase === 'SETUP') {
+    store.switchScript(nextScript);
+    return;
+  }
+
+  // 先恢復選單顯示為原本劇本，待確認後再切換
+  selectEl.value = store.activeScript;
+  confirmModal.value = {
+    title: `切換為《${SCRIPT_MAP[nextScript].name}》？`,
+    message: '切換劇本將會清除目前場上的角色分配與對局進度，回到準備名單階段。',
+    confirmText: '確定切換劇本',
+    onConfirm: () => {
+      selectedPlayerId.value = null;
+      isRoleRevealed.value = false;
+      mobileTab.value = 'grimoire';
+      store.switchScript(nextScript);
+      confirmModal.value = null;
+    },
+  };
 }
 
 const formattedLastSaved = computed(() => {
@@ -149,12 +199,29 @@ function teamBadgeClass(roleId: RoleId | null): string {
           </p>
         </div>
 
-        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+        <!-- 抽籤階段鎖定說書人工具列，避免玩家傳遞手機時誤觸 -->
+        <div
+          v-if="store.phase === 'DRAWING'"
+          class="flex items-center justify-between gap-3 w-full lg:w-auto rounded-lg border border-indigo-700/50 bg-indigo-950/50 px-3 py-2 text-xs text-indigo-200"
+        >
+          <span>🔒 抽籤防窺鎖定中（已隱藏說書人操作）</span>
+          <button
+            class="underline text-slate-400 hover:text-rose-300 shrink-0 cursor-pointer"
+            @click="handleResetGame"
+          >
+            中止抽籤
+          </button>
+        </div>
+
+        <div
+          v-else
+          class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto"
+        >
           <div class="relative col-span-2 sm:w-auto">
             <select
               :value="store.activeScript"
               class="appearance-none w-full min-h-[40px] bg-slate-950 border border-slate-700 rounded-lg pl-3 pr-9 py-1.5 text-base sm:text-sm text-slate-200 cursor-pointer"
-              @change="store.switchScript(($event.target as HTMLSelectElement).value as ScriptId)"
+              @change="handleScriptChange"
             >
               <option
                 v-for="script in Object.values(SCRIPT_MAP)"
@@ -717,5 +784,31 @@ function teamBadgeClass(roleId: RoleId | null): string {
         </button>
       </div>
     </nav>
+
+    <!-- Two-Step Confirmation Modal -->
+    <div
+      v-if="confirmModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+      @click.self="confirmModal = null"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 space-y-4 shadow-2xl">
+        <h3 class="text-lg font-bold text-slate-100">{{ confirmModal.title }}</h3>
+        <p class="text-sm text-slate-300 leading-relaxed">{{ confirmModal.message }}</p>
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <button
+            class="min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium text-slate-200 cursor-pointer"
+            @click="confirmModal = null"
+          >
+            取消
+          </button>
+          <button
+            class="min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold text-white cursor-pointer"
+            @click="confirmModal.onConfirm()"
+          >
+            {{ confirmModal.confirmText }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
