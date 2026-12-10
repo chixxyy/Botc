@@ -245,13 +245,6 @@ function handleScriptChange(event: Event): void {
   store.switchScript(nextScript);
 }
 
-const formattedLastSaved = computed(() => {
-  if (!store.lastSavedAt) return null;
-  return new Date(store.lastSavedAt).toLocaleTimeString('zh-TW', {
-    hour12: false,
-  });
-});
-
 const selectedPlayer = computed(
   () => store.players.find((p) => p.id === selectedPlayerId.value) ?? null
 );
@@ -325,8 +318,8 @@ function teamBadgeClass(roleId: RoleId | null): string {
             · <span class="font-semibold text-slate-200">{{ PHASE_LABELS[store.phase] }}</span>
             · {{ store.dayCount === 0 ? '首夜前' : `第 ${store.dayCount} 天` }}
             · 存活 <span class="font-semibold text-emerald-400">{{ store.alivePlayers.length }}</span>/{{ store.players.length }}
-            <span v-if="formattedLastSaved" class="text-emerald-400/90 ml-1">
-              · 已存檔 {{ formattedLastSaved }}
+            <span v-if="store.lastSavedAt" class="text-emerald-400/90 ml-1">
+              · 已存檔
             </span>
           </p>
         </div>
