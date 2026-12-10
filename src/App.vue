@@ -934,7 +934,13 @@ function tokenBadgeClass(type: TokenType): string {
             "
             @click="store.advancePhase()"
           >
-            {{ isNightPhase && !store.isNightGuideComplete ? '🔒 推進階段' : '推進階段' }}
+            {{
+              isNightPhase && !store.isNightGuideComplete
+                ? '🔒 推進階段'
+                : store.phase === 'DAY' && !store.executedTodayPlayerId
+                  ? '🌙 平安日進入夜晚'
+                  : '推進階段'
+            }}
           </button>
           <button
             class="min-h-[40px] px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-xs sm:text-sm font-medium transition cursor-pointer"
@@ -1526,7 +1532,9 @@ function tokenBadgeClass(type: TokenType): string {
                 </button>
                 <button
                   v-if="player.apparentAlive"
-                  class="text-xs px-2 py-1 rounded bg-rose-900/70 hover:bg-rose-800 text-rose-100 cursor-pointer"
+                  class="text-xs px-2 py-1 rounded bg-rose-900/70 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed text-rose-100 cursor-pointer"
+                  :disabled="store.phase !== 'DAY' || store.executedTodayPlayerId !== null"
+                  :title="store.phase !== 'DAY' ? '僅限白天處決' : store.executedTodayPlayerId ? '今日已處決過玩家' : '處決此玩家並進入黑夜'"
                   @click.stop="store.executePlayer(player.id)"
                 >
                   處決
@@ -1953,7 +1961,8 @@ function tokenBadgeClass(type: TokenType): string {
             </button>
             <button
               v-if="selectedPlayer.apparentAlive"
-              class="min-h-[42px] text-xs rounded-xl bg-rose-900/80 hover:bg-rose-800 text-rose-100 font-medium cursor-pointer"
+              class="min-h-[42px] text-xs rounded-xl bg-rose-900/80 hover:bg-rose-800 disabled:opacity-40 disabled:cursor-not-allowed text-rose-100 font-medium cursor-pointer"
+              :disabled="store.phase !== 'DAY' || store.executedTodayPlayerId !== null"
               @click="store.executePlayer(selectedPlayer.id); isMobileSheetOpen = false"
             >
               處決

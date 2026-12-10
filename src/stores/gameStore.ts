@@ -436,6 +436,7 @@ export const useGameStore = defineStore('game', () => {
     winner.value = prev.winner;
     winReason.value = prev.winReason;
     actionLog.value = prev.actionLog;
+    pendingAnnouncement.value = null;
     return true;
   }
 
@@ -887,12 +888,15 @@ export const useGameStore = defineStore('game', () => {
         return;
       }
 
-      clearExpiredTokens('NEXT_DUSK');
-      pendingAnnouncement.value = null;
-      nightStepIndex.value = 0;
-      phase.value = 'NIGHT';
-      appendLog(`黃昏降臨（已清除 NEXT_DUSK 標記），進入第 ${dayCount.value} 夜`);
+      enterNightFromDay();
     }
+  }
+
+  function enterNightFromDay(): void {
+    clearExpiredTokens('NEXT_DUSK');
+    nightStepIndex.value = 0;
+    phase.value = 'NIGHT';
+    appendLog(`黃昏降臨（已清除 NEXT_DUSK 標記），進入第 ${dayCount.value} 夜`);
   }
 
   function applyToken(
@@ -944,6 +948,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function executePlayer(playerId: string): void {
+    if (phase.value !== 'DAY' || executedTodayPlayerId.value !== null) return;
     const target = findPlayer(playerId);
     if (!target || !target.apparentAlive) return;
 
@@ -956,8 +961,12 @@ export const useGameStore = defineStore('game', () => {
       pendingAnnouncement.value = {
         title: '⚖️ 處決結果公告',
         publicLines: [`「處決執行！但 ${target.name} 並沒有死亡。」`],
-        storytellerDetails: [`🛡️ ${target.name} 受「魔鬼代言人」保護而免死。`],
+        storytellerDetails: [
+          `🛡️ ${target.name} 受「魔鬼代言人」保護而免死。`,
+          '🌙 今日處決已執行，關閉公告後將自動進入黑夜。',
+        ],
       };
+      enterNightFromDay();
       return;
     }
 
@@ -967,8 +976,12 @@ export const useGameStore = defineStore('game', () => {
       pendingAnnouncement.value = {
         title: '⚖️ 處決結果公告',
         publicLines: [`「處決執行！但 ${target.name} 並沒有死亡。」`],
-        storytellerDetails: [`🛡️ ${target.name} 為健康「水手」，處決免死。`],
+        storytellerDetails: [
+          `🛡️ ${target.name} 為健康「水手」，處決免死。`,
+          '🌙 今日處決已執行，關閉公告後將自動進入黑夜。',
+        ],
       };
+      enterNightFromDay();
       return;
     }
 
@@ -1008,8 +1021,10 @@ export const useGameStore = defineStore('game', () => {
           target.trueRole === 'zombuul' && !target.apparentAlive && target.isAlive
             ? `🧟 ${target.name} 為「殭屍」，觸發首次假死！`
             : `💀 ${target.name} 確認因處決死亡。`,
+          '🌙 今日處決已執行，關閉公告後將自動進入黑夜。',
         ],
       };
+      enterNightFromDay();
     }
   }
 
