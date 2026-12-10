@@ -1217,11 +1217,15 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /**
-   * 依說書人指定的角色清單產生盲抽牌池（自動為酒鬼／瘋子配置未出場的假身份）
+   * 依說書人指定的角色清單產生盲抽牌池（自動為酒鬼／瘋子配置未出場的假身份，並避開已選惡魔偽裝）
    */
-  function buildCustomRoleBag(roleIds: RoleId[]): DrawSlot[] {
+  function buildCustomRoleBag(
+    roleIds: RoleId[],
+    reservedBluffs: RoleId[] = []
+  ): DrawSlot[] {
     const scriptRoles = SCRIPT_MAP[activeScript.value].roles;
     const roleIdSet = new Set(roleIds);
+    const reservedSet = new Set(reservedBluffs);
     const selectedDefs = roleIds.map((id) => {
       const def = ROLE_MAP[id];
       if (!def || def.script !== activeScript.value) {
@@ -1230,9 +1234,19 @@ export const useGameStore = defineStore('game', () => {
       return def;
     });
 
-    const unusedTownsfolk = shuffleArray(
+    const nonBluffTownsfolk = shuffleArray(
+      scriptRoles.filter(
+        (r) =>
+          r.team === 'Townsfolk' &&
+          !roleIdSet.has(r.id) &&
+          !reservedSet.has(r.id)
+      )
+    );
+    const fallbackTownsfolk = shuffleArray(
       scriptRoles.filter((r) => r.team === 'Townsfolk' && !roleIdSet.has(r.id))
     );
+    const unusedTownsfolk =
+      nonBluffTownsfolk.length > 0 ? nonBluffTownsfolk : fallbackTownsfolk;
     const demons = selectedDefs.filter((r) => r.team === 'Demon');
     const unusedDemons = shuffleArray(
       scriptRoles.filter((r) => r.team === 'Demon' && !roleIdSet.has(r.id))
@@ -1263,9 +1277,30 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /**
+   * 依當前劇本與已選角色，隨機挑選 3 個未出場善良角色作為惡魔偽裝
+   */
+  function pickRandomDemonBluffs(excludeRoleIds: RoleId[]): RoleId[] {
+    const excluded = new Set(excludeRoleIds);
+    const candidates = SCRIPT_MAP[activeScript.value].roles.filter(
+      (r) =>
+        r.defaultAlignment === 'GOOD' &&
+        r.id !== 'drunk' &&
+        r.id !== 'lunatic' &&
+        !excluded.has(r.id)
+    );
+    return shuffleArray(candidates)
+      .slice(0, 3)
+      .map((r) => r.id);
+  }
+
+  /**
    * 寫入所有玩家名稱並啟動「依序盲抽」流程（限制 7-15 人）
    */
-  function startRoleDraw(names: string[], selectedRoleIds?: RoleId[]): void {
+  function startRoleDraw(
+    names: string[],
+    selectedRoleIds?: RoleId[],
+    selectedDemonBluffs?: RoleId[]
+  ): void {
     const cleaned = names.map((n, idx) => n.trim() || `玩家 ${idx + 1}`);
     if (cleaned.length < 7 || cleaned.length > 15) {
       throw new Error('標準血染鐘樓局人數限制為 7 至 15 人');
@@ -1277,6 +1312,30 @@ export const useGameStore = defineStore('game', () => {
       const validation = validateRoleSelection(selectedRoleIds, cleaned.length);
       if (!validation.valid) {
         throw new Error(validation.errors[0] ?? '角色配置不符合遊戲規則');
+      }
+      if (!selectedDemonBluffs || selectedDemonBluffs.length !== 3) {
+        throw new Error('請先選滿 3 個惡魔偽裝身份');
+      }
+      if (new Set(selectedDemonBluffs).size !== 3) {
+        throw new Error('惡魔偽裝身份不可重複');
+      }
+    }
+
+    if (selectedDemonBluffs && selectedDemonBluffs.length > 0) {
+      const roleSet = new Set(selectedRoleIds ?? []);
+      const invalidBluff = selectedDemonBluffs.find((id) => {
+        const def = ROLE_MAP[id];
+        return (
+          !def ||
+          def.script !== activeScript.value ||
+          def.defaultAlignment !== 'GOOD' ||
+          id === 'drunk' ||
+          id === 'lunatic' ||
+          roleSet.has(id)
+        );
+      });
+      if (invalidBluff) {
+        throw new Error('惡魔偽裝身份必須是未出場的善良角色（不含酒鬼／瘋子）');
       }
     }
 
@@ -1294,11 +1353,12 @@ export const useGameStore = defineStore('game', () => {
       tokens: [],
     }));
 
+    const bluffs = selectedDemonBluffs ? [...selectedDemonBluffs] : [];
     drawPool.value = selectedRoleIds
-      ? buildCustomRoleBag(selectedRoleIds)
+      ? buildCustomRoleBag(selectedRoleIds, bluffs)
       : buildRandomRoleBag(cleaned.length);
     currentDrawIndex.value = 0;
-    demonBluffs.value = [];
+    demonBluffs.value = bluffs;
     pendingNightDeaths.value = [];
     phase.value = 'DRAWING';
     dayCount.value = 0;
@@ -1377,7 +1437,12 @@ export const useGameStore = defineStore('game', () => {
     drawPool.value = [];
     currentDrawIndex.value = 0;
     nightStepIndex.value = 0;
-    demonBluffs.value = generateDemonBluffs();
+    if (demonBluffs.value.length < 3) {
+      const generated = generateDemonBluffs().filter(
+        (id) => !demonBluffs.value.includes(id)
+      );
+      demonBluffs.value = [...demonBluffs.value, ...generated].slice(0, 3);
+    }
     autoAssignRedHerring();
     phase.value = 'FIRST_NIGHT';
     appendLog('說書人已接手魔典，進入首夜（已產生 3 個惡魔偽裝）');
@@ -1425,6 +1490,7 @@ export const useGameStore = defineStore('game', () => {
     dealRoles,
     buildRandomRoleBag,
     pickRandomRoleIds,
+    pickRandomDemonBluffs,
     startRoleDraw,
     confirmCurrentDraw,
     finishDrawAndStartFirstNight,
