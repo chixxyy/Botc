@@ -789,7 +789,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
             </h2>
 
             <div v-if="!selectedPlayer" class="text-sm text-slate-400">
-              請從左側選擇一名玩家。
+              請先從「魔典」選擇一名玩家。
             </div>
 
             <div v-else class="space-y-3">
