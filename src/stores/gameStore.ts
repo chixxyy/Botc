@@ -1,0 +1,1004 @@
+import { acceptHMRUpdate, defineStore } from 'pinia';
+import { computed, ref, watch } from 'vue';
+import {
+  getFirstNightRoles,
+  getOtherNightRoles,
+  PLAYER_COUNT_SETUP,
+  ROLE_MAP,
+  SCRIPT_MAP,
+} from '../data/scripts';
+import type {
+  Alignment,
+  DrawSlot,
+  GamePhase,
+  GameSnapshot,
+  InfoHelperResult,
+  PendingNightDeath,
+  Player,
+  RoleId,
+  ScriptId,
+  StatusToken,
+  TokenExpiration,
+  TokenType,
+} from '../types/game';
+import {
+  calculateRoleInfo,
+  isPlayerHealthy,
+  isPlayerMad,
+  type InfoHelperOptions,
+} from '../utils/infoHelper';
+
+export { calculateRoleInfo, isPlayerHealthy, isPlayerMad };
+
+const STORAGE_KEY = 'botc_grimoire_state_v1';
+const MAX_HISTORY_SNAPSHOTS = 50;
+
+function createId(prefix = 'id'): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export interface RoleAssignment {
+  playerId: string;
+  trueRole: RoleId;
+  /** 若 trueRole 為 'drunk' 或 'lunatic'，此欄位應指定他以為的角色 */
+  perceivedRole?: RoleId;
+  alignment?: Alignment;
+}
+
+export const useGameStore = defineStore('game', () => {
+  // ==================== State ====================
+  const activeScript = ref<ScriptId>('TROUBLE_BREWING');
+  const phase = ref<GamePhase>('SETUP');
+  const dayCount = ref<number>(0);
+  const players = ref<Player[]>([]);
+  const drawPool = ref<DrawSlot[]>([]);
+  const currentDrawIndex = ref<number>(0);
+  const pendingNightDeaths = ref<PendingNightDeath[]>([]);
+  const executedTodayPlayerId = ref<string | null>(null);
+  const winner = ref<Alignment | null>(null);
+  const winReason = ref<string | null>(null);
+  const actionLog = ref<string[]>([]);
+  const history = ref<GameSnapshot[]>([]);
+  const lastSavedAt = ref<number | null>(null);
+
+  // ==================== Persistence (localStorage) ====================
+  interface PersistedState {
+    activeScript: ScriptId;
+    phase: GamePhase;
+    dayCount: number;
+    players: Player[];
+    drawPool: DrawSlot[];
+    currentDrawIndex: number;
+    pendingNightDeaths: PendingNightDeath[];
+    executedTodayPlayerId: string | null;
+    winner: Alignment | null;
+    winReason: string | null;
+    actionLog: string[];
+    history: GameSnapshot[];
+    savedAt: number;
+  }
+
+  function loadFromStorage(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      if (!parsed || !Array.isArray(parsed.players)) return;
+
+      if (parsed.activeScript && SCRIPT_MAP[parsed.activeScript]) {
+        activeScript.value = parsed.activeScript;
+      }
+      if (parsed.phase) phase.value = parsed.phase;
+      if (typeof parsed.dayCount === 'number') dayCount.value = parsed.dayCount;
+      players.value = parsed.players;
+      if (Array.isArray(parsed.drawPool)) drawPool.value = parsed.drawPool;
+      if (typeof parsed.currentDrawIndex === 'number') {
+        currentDrawIndex.value = parsed.currentDrawIndex;
+      }
+      if (Array.isArray(parsed.pendingNightDeaths)) {
+        pendingNightDeaths.value = parsed.pendingNightDeaths;
+      }
+      executedTodayPlayerId.value = parsed.executedTodayPlayerId ?? null;
+      winner.value = parsed.winner ?? null;
+      winReason.value = parsed.winReason ?? null;
+      if (Array.isArray(parsed.actionLog)) actionLog.value = parsed.actionLog;
+      if (Array.isArray(parsed.history)) history.value = parsed.history;
+      if (typeof parsed.savedAt === 'number') lastSavedAt.value = parsed.savedAt;
+    } catch {
+      // 若本機存檔損毀則略過，避免影響啟動
+    }
+  }
+
+  function saveToStorage(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const now = Date.now();
+      const payload: PersistedState = {
+        activeScript: activeScript.value,
+        phase: phase.value,
+        dayCount: dayCount.value,
+        players: players.value,
+        drawPool: drawPool.value,
+        currentDrawIndex: currentDrawIndex.value,
+        pendingNightDeaths: pendingNightDeaths.value,
+        executedTodayPlayerId: executedTodayPlayerId.value,
+        winner: winner.value,
+        winReason: winReason.value,
+        actionLog: actionLog.value,
+        history: history.value,
+        savedAt: now,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      lastSavedAt.value = now;
+    } catch {
+      // 忽略無痕模式或容量上限寫入錯誤
+    }
+  }
+
+  function resetGame(): void {
+    activeScript.value = 'TROUBLE_BREWING';
+    phase.value = 'SETUP';
+    dayCount.value = 0;
+    players.value = [];
+    drawPool.value = [];
+    currentDrawIndex.value = 0;
+    pendingNightDeaths.value = [];
+    executedTodayPlayerId.value = null;
+    winner.value = null;
+    winReason.value = null;
+    actionLog.value = [];
+    history.value = [];
+    lastSavedAt.value = null;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  }
+
+  // 初始化時自動讀取本機存檔，並監聽狀態變更自動儲存
+  loadFromStorage();
+  watch(
+    [
+      activeScript,
+      phase,
+      dayCount,
+      players,
+      drawPool,
+      currentDrawIndex,
+      pendingNightDeaths,
+      executedTodayPlayerId,
+      winner,
+      winReason,
+      actionLog,
+      history,
+    ],
+    () => {
+      saveToStorage();
+    },
+    { deep: true }
+  );
+
+  // ==================== Getters ====================
+  const canUndo = computed(() => history.value.length > 0);
+
+  const currentScriptMeta = computed(() => SCRIPT_MAP[activeScript.value]);
+
+  const sortedPlayers = computed(() =>
+    [...players.value].sort((a, b) => a.seatIndex - b.seatIndex)
+  );
+
+  const alivePlayers = computed(() =>
+    sortedPlayers.value.filter((p) => p.isAlive)
+  );
+
+  const apparentAlivePlayers = computed(() =>
+    sortedPlayers.value.filter((p) => p.apparentAlive)
+  );
+
+  const currentNightQueue = computed(() => {
+    const orderList =
+      phase.value === 'FIRST_NIGHT'
+        ? getFirstNightRoles(activeScript.value)
+        : getOtherNightRoles(activeScript.value);
+
+    return orderList
+      .map((roleDef) => {
+        const matchedPlayers = sortedPlayers.value.filter((p) => {
+          const effectiveRole = p.perceivedRole ?? p.trueRole;
+          return effectiveRole === roleDef.id;
+        });
+        return { role: roleDef, players: matchedPlayers };
+      })
+      .filter((entry) => entry.players.length > 0);
+  });
+
+  const currentDrawer = computed<Player | null>(() => {
+    if (phase.value !== 'DRAWING') return null;
+    return sortedPlayers.value[currentDrawIndex.value] ?? null;
+  });
+
+  const currentDrawSlot = computed<DrawSlot | null>(() => {
+    if (phase.value !== 'DRAWING') return null;
+    return drawPool.value[currentDrawIndex.value] ?? null;
+  });
+
+  const isDrawComplete = computed<boolean>(
+    () =>
+      phase.value === 'DRAWING' &&
+      players.value.length > 0 &&
+      currentDrawIndex.value >= sortedPlayers.value.length
+  );
+
+  // ==================== Snapshot & Undo ====================
+  function saveSnapshot(): void {
+    const snapshot: GameSnapshot = deepClone({
+      activeScript: activeScript.value,
+      phase: phase.value,
+      dayCount: dayCount.value,
+      players: players.value,
+      drawPool: drawPool.value,
+      currentDrawIndex: currentDrawIndex.value,
+      pendingNightDeaths: pendingNightDeaths.value,
+      executedTodayPlayerId: executedTodayPlayerId.value,
+      winner: winner.value,
+      winReason: winReason.value,
+      actionLog: actionLog.value,
+      timestamp: Date.now(),
+    });
+    history.value.push(snapshot);
+    if (history.value.length > MAX_HISTORY_SNAPSHOTS) {
+      history.value.shift();
+    }
+  }
+
+  function undo(): boolean {
+    const prev = history.value.pop();
+    if (!prev) return false;
+
+    activeScript.value = prev.activeScript;
+    phase.value = prev.phase;
+    dayCount.value = prev.dayCount;
+    players.value = prev.players;
+    drawPool.value = prev.drawPool;
+    currentDrawIndex.value = prev.currentDrawIndex;
+    pendingNightDeaths.value = prev.pendingNightDeaths;
+    executedTodayPlayerId.value = prev.executedTodayPlayerId;
+    winner.value = prev.winner;
+    winReason.value = prev.winReason;
+    actionLog.value = prev.actionLog;
+    return true;
+  }
+
+  function appendLog(message: string): void {
+    actionLog.value.push(`[D${dayCount.value} ${phase.value}] ${message}`);
+  }
+
+  // ==================== Internal Helpers ====================
+  function findPlayer(playerId: string): Player | undefined {
+    return players.value.find((p) => p.id === playerId);
+  }
+
+  function hasToken(player: Player, type: TokenType): boolean {
+    return player.tokens.some((t) => t.type === type);
+  }
+
+  function clearExpiredTokens(expiration: TokenExpiration): void {
+    for (const player of players.value) {
+      player.tokens = player.tokens.filter((t) => t.expiresAt !== expiration);
+    }
+  }
+
+  function clearPoisonFromSource(sourcePlayerId: string): void {
+    for (const player of players.value) {
+      player.tokens = player.tokens.filter(
+        (t) => !(t.type === 'POISONED' && t.sourcePlayerId === sourcePlayerId)
+      );
+    }
+  }
+
+  function isProtectedByTeaLady(target: Player): boolean {
+    const apparent = apparentAlivePlayers.value;
+    if (apparent.length < 3) return false;
+    const teaLadies = apparent.filter(
+      (p) => p.trueRole === 'tea_lady' && isPlayerHealthy(p)
+    );
+    for (const tl of teaLadies) {
+      const idx = apparent.findIndex((p) => p.id === tl.id);
+      const left = apparent[(idx - 1 + apparent.length) % apparent.length]!;
+      const right = apparent[(idx + 1) % apparent.length]!;
+      if (
+        (left.id === target.id || right.id === target.id) &&
+        left.alignment === 'GOOD' &&
+        right.alignment === 'GOOD'
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function checkDemonDeathAndContinuity(
+    deadDemon: Player,
+    byExecution: boolean
+  ): void {
+    // 1. 猩紅女郎接班
+    const aliveCount = players.value.filter((p) => p.isAlive).length;
+    const scarletWoman = players.value.find(
+      (p) => p.isAlive && p.trueRole === 'scarlet_woman' && isPlayerHealthy(p)
+    );
+    if (scarletWoman && aliveCount >= 5) {
+      scarletWoman.trueRole = 'imp';
+      scarletWoman.perceivedRole = 'imp';
+      scarletWoman.alignment = 'EVIL';
+      appendLog(
+        `${deadDemon.name} 死亡，場上存活 ${aliveCount} 人，猩紅女郎 ${scarletWoman.name} 成為新小惡魔！`
+      );
+      return;
+    }
+
+    // 2. 主謀（Mastermind）延長一天
+    if (byExecution) {
+      const mastermind = players.value.find(
+        (p) => p.isAlive && p.trueRole === 'mastermind' && isPlayerHealthy(p)
+      );
+      if (mastermind) {
+        appendLog(
+          `惡魔 ${deadDemon.name} 被處決，但主謀 ${mastermind.name} 仍在場！遊戲將額外進行一天。`
+        );
+        return;
+      }
+    }
+
+    // 3. 檢查是否還有其他真實存活的惡魔（含假死中的殭屍）
+    const otherAliveDemon = players.value.some(
+      (p) => p.isAlive && p.trueRole && ROLE_MAP[p.trueRole].team === 'Demon'
+    );
+    if (!otherAliveDemon) {
+      winner.value = 'GOOD';
+      winReason.value = `惡魔 ${deadDemon.name} 已徹底死亡，善良陣營獲勝！`;
+      phase.value = 'GAME_OVER';
+      appendLog(winReason.value);
+    }
+  }
+
+  function applyDeathToPlayer(
+    target: Player,
+    reason: string,
+    byExecution: boolean
+  ): void {
+    // 殭屍首次死亡：真活假死
+    if (
+      target.trueRole === 'zombuul' &&
+      !hasToken(target, 'ZOMBUUL_FAKE_DEAD') &&
+      isPlayerHealthy(target)
+    ) {
+      target.apparentAlive = false;
+      target.tokens.push({
+        id: createId('tok'),
+        type: 'ZOMBUUL_FAKE_DEAD',
+        sourcePlayerId: target.id,
+        expiresAt: 'PERMANENT',
+        note: '殭屍假死中，實際仍存活',
+      });
+      appendLog(`${target.name}（殭屍）觸發首次假死：表面死亡但實際仍存活！`);
+      return;
+    }
+
+    target.isAlive = false;
+    target.apparentAlive = false;
+
+    if (target.trueRole === 'poisoner') {
+      clearPoisonFromSource(target.id);
+      appendLog(`投毒者 ${target.name} 死亡，其施加的中毒效果立即解除`);
+    }
+
+    appendLog(`${target.name} 死亡（${reason}）`);
+
+    if (target.trueRole === 'saint' && byExecution && isPlayerHealthy(target)) {
+      winner.value = 'EVIL';
+      winReason.value = `聖徒 ${target.name} 因處決而死亡，邪惡陣營獲勝！`;
+      phase.value = 'GAME_OVER';
+      appendLog(winReason.value);
+      return;
+    }
+
+    if (target.trueRole && ROLE_MAP[target.trueRole].team === 'Demon') {
+      checkDemonDeathAndContinuity(target, byExecution);
+    }
+  }
+
+  // ==================== Public Actions ====================
+  function switchScript(scriptId: ScriptId): void {
+    if (activeScript.value === scriptId) return;
+    saveSnapshot();
+    activeScript.value = scriptId;
+    players.value = players.value.map((p) => ({
+      ...p,
+      trueRole: null,
+      perceivedRole: null,
+      alignment: 'GOOD',
+      isAlive: true,
+      apparentAlive: true,
+      hasGhostVote: true,
+      tokens: [],
+    }));
+    pendingNightDeaths.value = [];
+    phase.value = 'SETUP';
+    dayCount.value = 0;
+    executedTodayPlayerId.value = null;
+    winner.value = null;
+    winReason.value = null;
+    appendLog(`切換劇本為《${SCRIPT_MAP[scriptId].name}》並重置角色`);
+  }
+
+  function setupPlayers(names: string[]): void {
+    saveSnapshot();
+    players.value = names.map((name, index) => ({
+      id: createId('p'),
+      name: name.trim() || `玩家 ${index + 1}`,
+      seatIndex: index,
+      trueRole: null,
+      perceivedRole: null,
+      alignment: 'GOOD',
+      isAlive: true,
+      apparentAlive: true,
+      hasGhostVote: true,
+      tokens: [],
+    }));
+    pendingNightDeaths.value = [];
+    phase.value = 'SETUP';
+    dayCount.value = 0;
+    executedTodayPlayerId.value = null;
+    winner.value = null;
+    winReason.value = null;
+    appendLog(`建立 ${players.value.length} 人座位表`);
+  }
+
+  function dealRoles(assignments: RoleAssignment[]): void {
+    saveSnapshot();
+    for (const item of assignments) {
+      const player = findPlayer(item.playerId);
+      if (!player) continue;
+      const roleDef = ROLE_MAP[item.trueRole];
+      player.trueRole = item.trueRole;
+      player.perceivedRole =
+        item.trueRole === 'drunk' || item.trueRole === 'lunatic'
+          ? (item.perceivedRole ?? 'washerwoman')
+          : item.trueRole;
+      player.alignment = item.alignment ?? roleDef.defaultAlignment;
+      player.isAlive = true;
+      player.apparentAlive = true;
+      player.hasGhostVote = true;
+      player.tokens = [];
+    }
+    pendingNightDeaths.value = [];
+    phase.value = 'FIRST_NIGHT';
+    dayCount.value = 0;
+    executedTodayPlayerId.value = null;
+    winner.value = null;
+    winReason.value = null;
+    appendLog(`完成《${currentScriptMeta.value.name}》發牌，進入首夜`);
+  }
+
+  /**
+   * 夜間產生死亡時先放入緩衝佇列，不直接修改 isAlive
+   */
+  function queueNightDeath(
+    targetPlayerId: string,
+    sourceRoleId: RoleId | null,
+    sourcePlayerId: string | null = null,
+    reason = '夜間能力擊殺'
+  ): void {
+    const target = findPlayer(targetPlayerId);
+    if (!target) return;
+
+    saveSnapshot();
+    pendingNightDeaths.value.push({
+      id: createId('death'),
+      targetPlayerId,
+      sourceRoleId,
+      sourcePlayerId,
+      reason,
+      prevented: false,
+    });
+    appendLog(`夜間死亡佇列新增：${target.name}（來源：${reason}）`);
+  }
+
+  function toggleNightDeathPrevented(
+    deathId: string,
+    prevented: boolean,
+    preventReason?: string
+  ): void {
+    const item = pendingNightDeaths.value.find((d) => d.id === deathId);
+    if (!item) return;
+    saveSnapshot();
+    item.prevented = prevented;
+    item.preventReason = preventReason;
+  }
+
+  /**
+   * 黎明統一結算 pendingNightDeaths，執行水手/弄臣/茶藝師/祖母陪葬等防呆檢查
+   */
+  function resolveDawnDeaths(): string[] {
+    if (pendingNightDeaths.value.length === 0) return [];
+    saveSnapshot();
+
+    const finalAnnouncements: string[] = [];
+    const queueSnapshot = [...pendingNightDeaths.value];
+
+    for (const entry of queueSnapshot) {
+      if (entry.prevented) {
+        finalAnnouncements.push(
+          `[已免死] ${findPlayer(entry.targetPlayerId)?.name ?? '未知'}（${entry.preventReason ?? '手動略過'}）`
+        );
+        continue;
+      }
+
+      const target = findPlayer(entry.targetPlayerId);
+      if (!target || !target.isAlive) continue;
+
+      const isAssassinKill = entry.sourceRoleId === 'assassin';
+      const isDemonKill =
+        entry.sourceRoleId !== null && ROLE_MAP[entry.sourceRoleId].team === 'Demon';
+
+      // 防呆保護檢查（刺客無視一切保護）
+      if (!isAssassinKill) {
+        if (hasToken(target, 'PROTECTED')) {
+          finalAnnouncements.push(`[受保護免死] ${target.name}（僧侶/旅店老闆保護）`);
+          continue;
+        }
+        if (target.trueRole === 'sailor' && isPlayerHealthy(target)) {
+          finalAnnouncements.push(`[水手免死] ${target.name}（健康水手不會死亡）`);
+          continue;
+        }
+        if (target.trueRole === 'soldier' && isDemonKill && isPlayerHealthy(target)) {
+          finalAnnouncements.push(`[士兵免死] ${target.name}（健康士兵免疫惡魔攻擊）`);
+          continue;
+        }
+        if (
+          target.trueRole === 'fool' &&
+          !hasToken(target, 'FOOL_USED') &&
+          isPlayerHealthy(target)
+        ) {
+          target.tokens.push({
+            id: createId('tok'),
+            type: 'FOOL_USED',
+            sourcePlayerId: target.id,
+            expiresAt: 'PERMANENT',
+          });
+          finalAnnouncements.push(`[弄臣首次免死] ${target.name}（已標記 FOOL_USED）`);
+          continue;
+        }
+        if (isProtectedByTeaLady(target)) {
+          finalAnnouncements.push(`[茶藝師免死] ${target.name}（鄰近茶藝師且鄰座皆善良）`);
+          continue;
+        }
+      }
+
+      // 執行真實死亡（或殭屍假死）
+      applyDeathToPlayer(target, entry.reason, false);
+      finalAnnouncements.push(`💀 ${target.name}（${entry.reason}）`);
+
+      // 檢查祖母孫子陪葬
+      if (isDemonKill && hasToken(target, 'GRANDCHILD')) {
+        const grandmother = players.value.find(
+          (p) => p.isAlive && p.trueRole === 'grandmother' && isPlayerHealthy(p)
+        );
+        if (grandmother) {
+          applyDeathToPlayer(grandmother, '祖母孫子遭惡魔殺害陪葬', false);
+          finalAnnouncements.push(`💀 ${grandmother.name}（祖母陪葬）`);
+        }
+      }
+    }
+
+    pendingNightDeaths.value = [];
+    appendLog(`黎明結算完成：${finalAnnouncements.join('；')}`);
+    return finalAnnouncements;
+  }
+
+  function advancePhase(): void {
+    if (phase.value === 'GAME_OVER') return;
+    saveSnapshot();
+
+    if (phase.value === 'SETUP') {
+      phase.value = 'FIRST_NIGHT';
+      appendLog('進入首夜');
+      return;
+    }
+
+    if (phase.value === 'FIRST_NIGHT' || phase.value === 'NIGHT') {
+      if (pendingNightDeaths.value.length > 0) {
+        // 結算尚未手動結算的夜間死亡
+        resolveDawnDeaths();
+      }
+      clearExpiredTokens('NEXT_DAWN');
+      dayCount.value += 1;
+      executedTodayPlayerId.value = null;
+      phase.value = 'DAY';
+      appendLog(`天亮了，進入第 ${dayCount.value} 天白天`);
+      return;
+    }
+
+    if (phase.value === 'DAY') {
+      // 渦流（Vortox）：若白天無人被處決，邪惡陣營獲勝
+      const healthyVortox =
+        activeScript.value === 'SECTS_AND_VIOLETS' &&
+        players.value.some((p) => p.isAlive && p.trueRole === 'vortox');
+      if (healthyVortox && !executedTodayPlayerId.value) {
+        winner.value = 'EVIL';
+        winReason.value = '場上有存活的「渦流」且今天白天無人被處決，邪惡陣營獲勝！';
+        phase.value = 'GAME_OVER';
+        appendLog(winReason.value);
+        return;
+      }
+
+      // 市長 3 人存活平安夜勝利條件
+      const alive = players.value.filter((p) => p.isAlive);
+      const healthyMayor = alive.find(
+        (p) => p.trueRole === 'mayor' && isPlayerHealthy(p)
+      );
+      if (alive.length === 3 && !executedTodayPlayerId.value && healthyMayor) {
+        winner.value = 'GOOD';
+        winReason.value = `僅剩 3 名玩家存活且無人被處決，市長（${healthyMayor.name}）觸發善良陣營獲勝！`;
+        phase.value = 'GAME_OVER';
+        appendLog(winReason.value);
+        return;
+      }
+
+      clearExpiredTokens('NEXT_DUSK');
+      phase.value = 'NIGHT';
+      appendLog(`黃昏降臨（已清除 NEXT_DUSK 標記），進入第 ${dayCount.value} 夜`);
+    }
+  }
+
+  function applyToken(
+    targetPlayerId: string,
+    type: TokenType,
+    sourcePlayerId: string | null = null,
+    expiresAt: TokenExpiration = 'NEXT_DUSK',
+    note?: string
+  ): void {
+    const target = findPlayer(targetPlayerId);
+    if (!target) return;
+
+    saveSnapshot();
+
+    if (type === 'POISONED' && sourcePlayerId) {
+      clearPoisonFromSource(sourcePlayerId);
+    }
+    if (type === 'RED_HERRING') {
+      for (const p of players.value) {
+        p.tokens = p.tokens.filter((t) => t.type !== 'RED_HERRING');
+      }
+    }
+    if (type === 'BUTLER_MASTER' && sourcePlayerId) {
+      for (const p of players.value) {
+        p.tokens = p.tokens.filter(
+          (t) => !(t.type === 'BUTLER_MASTER' && t.sourcePlayerId === sourcePlayerId)
+        );
+      }
+    }
+
+    const token: StatusToken = {
+      id: createId('tok'),
+      type,
+      sourcePlayerId,
+      expiresAt,
+      note,
+    };
+    target.tokens.push(token);
+    appendLog(`對 ${target.name} 添加標記 ${type}（到期：${expiresAt}）`);
+  }
+
+  function removeToken(targetPlayerId: string, tokenId: string): void {
+    const target = findPlayer(targetPlayerId);
+    if (!target) return;
+
+    saveSnapshot();
+    target.tokens = target.tokens.filter((t) => t.id !== tokenId);
+    appendLog(`移除 ${target.name} 的狀態標記`);
+  }
+
+  function executePlayer(playerId: string): void {
+    const target = findPlayer(playerId);
+    if (!target || !target.apparentAlive) return;
+
+    saveSnapshot();
+    executedTodayPlayerId.value = target.id;
+
+    // 魔鬼代言人保護檢查
+    if (hasToken(target, 'DEVILS_ADVOCATE')) {
+      appendLog(`${target.name} 被處決，但受「魔鬼代言人」保護而未死亡`);
+      return;
+    }
+
+    // 水手健康免死檢查
+    if (target.trueRole === 'sailor' && isPlayerHealthy(target)) {
+      appendLog(`${target.name}（水手）被處決，但因能力免死`);
+      return;
+    }
+
+    // 邪惡雙子處決善良雙子檢查
+    if (hasToken(target, 'EVIL_TWIN') && target.alignment === 'GOOD') {
+      applyDeathToPlayer(target, '白天處決（善良雙子）', true);
+      winner.value = 'EVIL';
+      winReason.value = `善良雙子 ${target.name} 被處決，邪惡陣營獲勝！`;
+      phase.value = 'GAME_OVER';
+      appendLog(winReason.value);
+      return;
+    }
+
+    applyDeathToPlayer(target, '白天處決', true);
+  }
+
+  function killPlayer(playerId: string, reason = '手動標記死亡'): void {
+    const target = findPlayer(playerId);
+    if (!target || !target.isAlive) return;
+    saveSnapshot();
+    applyDeathToPlayer(target, reason, false);
+  }
+
+  function revivePlayer(playerId: string): void {
+    const target = findPlayer(playerId);
+    if (!target) return;
+
+    saveSnapshot();
+    target.isAlive = true;
+    target.apparentAlive = true;
+    target.hasGhostVote = true;
+    target.tokens = target.tokens.filter((t) => t.type !== 'ZOMBUUL_FAKE_DEAD');
+    appendLog(`${target.name} 被復活`);
+  }
+
+  function flipAlignment(playerId: string): void {
+    const target = findPlayer(playerId);
+    if (!target) return;
+
+    saveSnapshot();
+    target.alignment = target.alignment === 'GOOD' ? 'EVIL' : 'GOOD';
+    appendLog(`${target.name} 陣營轉變為 ${target.alignment}`);
+  }
+
+  function changePlayerRole(
+    playerId: string,
+    newTrueRole: RoleId,
+    newPerceivedRole?: RoleId,
+    newAlignment?: Alignment
+  ): void {
+    const target = findPlayer(playerId);
+    if (!target) return;
+
+    saveSnapshot();
+    target.trueRole = newTrueRole;
+    target.perceivedRole = newPerceivedRole ?? newTrueRole;
+    if (newAlignment) {
+      target.alignment = newAlignment;
+    }
+    appendLog(
+      `${target.name} 角色變更為 ${ROLE_MAP[newTrueRole].name}（陣營：${target.alignment}）`
+    );
+  }
+
+  function useGhostVote(playerId: string): void {
+    const target = findPlayer(playerId);
+    if (!target || target.apparentAlive || !target.hasGhostVote) return;
+
+    saveSnapshot();
+    target.hasGhostVote = false;
+    appendLog(`死亡玩家 ${target.name} 使用了幽靈票`);
+  }
+
+  function getPlayerInfo(
+    targetPlayerId: string,
+    options?: InfoHelperOptions
+  ): InfoHelperResult {
+    return calculateRoleInfo(
+      {
+        activeScript: activeScript.value,
+        players: players.value,
+        executedTodayPlayerId: executedTodayPlayerId.value,
+      },
+      targetPlayerId,
+      options
+    );
+  }
+
+  function shuffleArray<T>(list: T[]): T[] {
+    const arr = [...list];
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j]!, arr[i]!];
+    }
+    return arr;
+  }
+
+  /**
+   * 依當前劇本與人數（7-15 人標準配置，含男爵 +2 外來者規則）隨機產生盲抽牌池
+   */
+  function buildRandomRoleBag(playerCount: number): DrawSlot[] {
+    const baseSetup = PLAYER_COUNT_SETUP[playerCount];
+    if (!baseSetup) {
+      throw new Error(`不支援的玩家人數：${playerCount}（標準局請設定 7-15 人）`);
+    }
+
+    const scriptRoles = SCRIPT_MAP[activeScript.value].roles;
+    const minions = shuffleArray(scriptRoles.filter((r) => r.team === 'Minion')).slice(
+      0,
+      baseSetup.Minion
+    );
+    const hasBaron = minions.some((m) => m.id === 'baron');
+
+    const outsiderCount = baseSetup.Outsider + (hasBaron ? 2 : 0);
+    const townsfolkCount = Math.max(0, baseSetup.Townsfolk - (hasBaron ? 2 : 0));
+
+    const allTownsfolk = shuffleArray(scriptRoles.filter((r) => r.team === 'Townsfolk'));
+    const townsfolk = allTownsfolk.slice(0, townsfolkCount);
+    const unusedTownsfolk = allTownsfolk.slice(townsfolkCount);
+
+    const outsiders = shuffleArray(scriptRoles.filter((r) => r.team === 'Outsider')).slice(
+      0,
+      outsiderCount
+    );
+    const demons = shuffleArray(scriptRoles.filter((r) => r.team === 'Demon')).slice(
+      0,
+      baseSetup.Demon
+    );
+    const unusedDemons = scriptRoles.filter(
+      (r) => r.team === 'Demon' && !demons.some((d) => d.id === r.id)
+    );
+
+    const slots: DrawSlot[] = [];
+
+    for (const r of [...townsfolk, ...minions, ...demons]) {
+      slots.push({
+        trueRole: r.id,
+        perceivedRole: r.id,
+        alignment: r.defaultAlignment,
+      });
+    }
+
+    for (const r of outsiders) {
+      let perceived = r.id;
+      if (r.id === 'drunk' && unusedTownsfolk.length > 0) {
+        perceived = unusedTownsfolk.pop()!.id;
+      } else if (r.id === 'lunatic') {
+        perceived = unusedDemons[0]?.id ?? demons[0]?.id ?? r.id;
+      }
+      slots.push({
+        trueRole: r.id,
+        perceivedRole: perceived,
+        alignment: r.defaultAlignment,
+      });
+    }
+
+    return shuffleArray(slots);
+  }
+
+  /**
+   * 寫入所有玩家名稱並啟動「依序盲抽」流程（限制 7-15 人）
+   */
+  function startRoleDraw(names: string[], customSlots?: DrawSlot[]): void {
+    const cleaned = names.map((n, idx) => n.trim() || `玩家 ${idx + 1}`);
+    if (cleaned.length < 7 || cleaned.length > 15) {
+      throw new Error('標準血染鐘樓局人數限制為 7 至 15 人');
+    }
+
+    saveSnapshot();
+    players.value = cleaned.map((name, index) => ({
+      id: createId('p'),
+      name,
+      seatIndex: index,
+      trueRole: null,
+      perceivedRole: null,
+      alignment: 'GOOD',
+      isAlive: true,
+      apparentAlive: true,
+      hasGhostVote: true,
+      tokens: [],
+    }));
+
+    drawPool.value = customSlots ? shuffleArray(customSlots) : buildRandomRoleBag(cleaned.length);
+    currentDrawIndex.value = 0;
+    pendingNightDeaths.value = [];
+    phase.value = 'DRAWING';
+    dayCount.value = 0;
+    executedTodayPlayerId.value = null;
+    winner.value = null;
+    winReason.value = null;
+    appendLog(`建立 ${cleaned.length} 人名單，開始依序抽籤（${currentScriptMeta.value.name}）`);
+  }
+
+  /**
+   * 目前玩家確認抽取結果後，寫入角色並輪到下一位；最後一位抽完後停留在交還提示畫面
+   */
+  function confirmCurrentDraw(): void {
+    if (phase.value !== 'DRAWING') return;
+    const player = currentDrawer.value;
+    const slot = currentDrawSlot.value;
+    if (!player || !slot) return;
+
+    saveSnapshot();
+    player.trueRole = slot.trueRole;
+    player.perceivedRole = slot.perceivedRole;
+    player.alignment = slot.alignment;
+
+    appendLog(`${player.name} 完成抽籤`);
+    currentDrawIndex.value += 1;
+
+    if (currentDrawIndex.value >= sortedPlayers.value.length) {
+      appendLog('全體玩家抽籤完畢，等待交還魔典給說書人');
+    }
+  }
+
+  /**
+   * 說書人拿回裝置後，正式開啟魔典並進入首夜
+   */
+  function finishDrawAndStartFirstNight(): void {
+    if (phase.value !== 'DRAWING') return;
+    saveSnapshot();
+    drawPool.value = [];
+    currentDrawIndex.value = 0;
+    phase.value = 'FIRST_NIGHT';
+    appendLog('說書人已接手魔典，進入首夜');
+  }
+
+  return {
+    // state
+    activeScript,
+    phase,
+    dayCount,
+    players,
+    drawPool,
+    currentDrawIndex,
+    pendingNightDeaths,
+    executedTodayPlayerId,
+    winner,
+    winReason,
+    actionLog,
+    history,
+    lastSavedAt,
+    // getters
+    canUndo,
+    currentScriptMeta,
+    sortedPlayers,
+    alivePlayers,
+    apparentAlivePlayers,
+    currentNightQueue,
+    currentDrawer,
+    currentDrawSlot,
+    isDrawComplete,
+    // actions
+    saveSnapshot,
+    undo,
+    resetGame,
+    saveToStorage,
+    switchScript,
+    setupPlayers,
+    dealRoles,
+    buildRandomRoleBag,
+    startRoleDraw,
+    confirmCurrentDraw,
+    finishDrawAndStartFirstNight,
+    queueNightDeath,
+    toggleNightDeathPrevented,
+    resolveDawnDeaths,
+    advancePhase,
+    applyToken,
+    removeToken,
+    executePlayer,
+    killPlayer,
+    revivePlayer,
+    flipAlignment,
+    changePlayerRole,
+    useGhostVote,
+    getPlayerInfo,
+  };
+});
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useGameStore, import.meta.hot));
+}

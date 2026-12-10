@@ -1,0 +1,630 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { PLAYER_COUNT_SETUP, ROLE_MAP, SCRIPT_MAP } from './data/scripts';
+import { useGameStore } from './stores/gameStore';
+import type { RoleId, ScriptId, TokenExpiration, TokenType } from './types/game';
+
+const store = useGameStore();
+
+const draftNames = ref<string[]>([
+  '玩家 1',
+  '玩家 2',
+  '玩家 3',
+  '玩家 4',
+  '玩家 5',
+  '玩家 6',
+  '玩家 7',
+]);
+const setupError = ref<string>('');
+const isRoleRevealed = ref<boolean>(false);
+
+const currentSetupDistribution = computed(
+  () => PLAYER_COUNT_SETUP[draftNames.value.length] ?? null
+);
+
+const drawnRoleDef = computed(() => {
+  const slot = store.currentDrawSlot;
+  return slot ? ROLE_MAP[slot.perceivedRole] : null;
+});
+
+function addDraftPlayer(): void {
+  if (draftNames.value.length >= 15) return;
+  draftNames.value.push(`玩家 ${draftNames.value.length + 1}`);
+}
+
+function removeDraftPlayer(index: number): void {
+  if (draftNames.value.length <= 7) return;
+  draftNames.value.splice(index, 1);
+}
+
+function handleStartDraw(): void {
+  setupError.value = '';
+  try {
+    isRoleRevealed.value = false;
+    store.startRoleDraw(draftNames.value);
+  } catch (err) {
+    setupError.value = err instanceof Error ? err.message : '啟動抽籤失敗';
+  }
+}
+
+function handleConfirmDraw(): void {
+  isRoleRevealed.value = false;
+  store.confirmCurrentDraw();
+}
+
+function handleFinishDraw(): void {
+  store.finishDrawAndStartFirstNight();
+  if (store.players[0]) {
+    selectedPlayerId.value = store.players[0].id;
+  }
+}
+
+const selectedPlayerId = ref<string | null>(null);
+const ftTargetA = ref<string>('');
+const ftTargetB = ref<string>('');
+
+function handleResetGame(): void {
+  selectedPlayerId.value = null;
+  isRoleRevealed.value = false;
+  store.resetGame();
+}
+
+const formattedLastSaved = computed(() => {
+  if (!store.lastSavedAt) return null;
+  return new Date(store.lastSavedAt).toLocaleTimeString('zh-TW', {
+    hour12: false,
+  });
+});
+
+const selectedPlayer = computed(
+  () => store.players.find((p) => p.id === selectedPlayerId.value) ?? null
+);
+
+const selectedPlayerInfo = computed(() => {
+  if (!selectedPlayer.value) return null;
+  const targets =
+    ftTargetA.value && ftTargetB.value
+      ? ([ftTargetA.value, ftTargetB.value] as [string, string])
+      : undefined;
+  return store.getPlayerInfo(selectedPlayer.value.id, {
+    fortuneTellerTargets: targets,
+  });
+});
+
+function quickApplyToken(
+  playerId: string,
+  type: TokenType,
+  expiresAt: TokenExpiration
+): void {
+  const poisoner = store.players.find((p) => p.trueRole === 'poisoner');
+  const sourceId = type === 'POISONED' ? (poisoner?.id ?? null) : null;
+  store.applyToken(playerId, type, sourceId, expiresAt);
+}
+
+function roleLabel(roleId: RoleId | null): string {
+  return roleId ? ROLE_MAP[roleId].name : '未分配';
+}
+
+function teamBadgeClass(roleId: RoleId | null): string {
+  if (!roleId) return 'bg-slate-800 text-slate-300';
+  const team = ROLE_MAP[roleId].team;
+  if (team === 'Townsfolk') return 'bg-sky-900/70 text-sky-200 border border-sky-700/60';
+  if (team === 'Outsider') return 'bg-teal-900/70 text-teal-200 border border-teal-700/60';
+  if (team === 'Minion') return 'bg-amber-900/70 text-amber-200 border border-amber-700/60';
+  return 'bg-rose-900/80 text-rose-200 border border-rose-700/60';
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
+    <div class="max-w-7xl mx-auto space-y-6">
+      <!-- Header / Toolbar -->
+      <header
+        class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/80 p-4"
+      >
+        <div>
+          <h1 class="text-xl font-bold tracking-wide text-rose-400">
+            血染鐘樓 — 三大劇本說書人魔典核心
+          </h1>
+          <p class="text-sm text-slate-400 mt-0.5">
+            劇本：<span class="font-semibold text-indigo-300">{{ store.currentScriptMeta.name }}</span>
+            · 階段：<span class="font-semibold text-slate-200">{{ store.phase }}</span>
+            · Day {{ store.dayCount }}
+            · 存活：<span class="font-semibold text-emerald-400">{{ store.alivePlayers.length }}</span>
+            / {{ store.players.length }}
+            · 快照：<span class="font-semibold text-amber-300">{{ store.history.length }}</span>
+            <span v-if="formattedLastSaved" class="text-emerald-400/90 ml-2">
+              · 已存檔 ({{ formattedLastSaved }})
+            </span>
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <select
+            :value="store.activeScript"
+            class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-slate-200"
+            @change="store.switchScript(($event.target as HTMLSelectElement).value as ScriptId)"
+          >
+            <option
+              v-for="script in Object.values(SCRIPT_MAP)"
+              :key="script.id"
+              :value="script.id"
+            >
+              {{ script.name }} ({{ script.roles.length }}角色)
+            </option>
+          </select>
+
+          <button
+            class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-sm font-medium transition cursor-pointer"
+            :disabled="store.players.length === 0 || store.phase === 'GAME_OVER'"
+            @click="store.advancePhase()"
+          >
+            推進階段
+          </button>
+          <button
+            class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-sm font-medium transition cursor-pointer"
+            :disabled="!store.canUndo"
+            @click="store.undo()"
+          >
+            復原上一步 ({{ store.history.length }})
+          </button>
+          <button
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/80 text-slate-300 hover:text-rose-100 text-sm font-medium transition cursor-pointer"
+            @click="handleResetGame"
+          >
+            開新局
+          </button>
+        </div>
+      </header>
+
+      <!-- Winner Banner -->
+      <div
+        v-if="store.winner"
+        class="rounded-xl border p-4 font-semibold"
+        :class="
+          store.winner === 'GOOD'
+            ? 'border-sky-500/60 bg-sky-950/60 text-sky-200'
+            : 'border-rose-500/60 bg-rose-950/60 text-rose-200'
+        "
+      >
+        遊戲結束：{{ store.winReason }}
+      </div>
+
+      <!-- Setup Phase: 7-15 Player Names & Start Draw -->
+      <div
+        v-if="store.phase === 'SETUP'"
+        class="rounded-xl border border-slate-800 bg-slate-900/80 p-6 space-y-5"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-100">
+              步驟 1：建立玩家名單（標準局限制 7–15 人）
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              {{ store.currentScriptMeta.description }}
+              <span v-if="currentSetupDistribution" class="text-indigo-300 ml-2">
+                標準配比：鎮民 {{ currentSetupDistribution.Townsfolk }} · 外來者
+                {{ currentSetupDistribution.Outsider }} · 爪牙
+                {{ currentSetupDistribution.Minion }} · 惡魔
+                {{ currentSetupDistribution.Demon }}（若抽到男爵則外來者 +2 / 鎮民 -2）
+              </span>
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium cursor-pointer"
+              :disabled="draftNames.length >= 15"
+              @click="addDraftPlayer"
+            >
+              + 新增玩家 ({{ draftNames.length }}/15)
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+          <div
+            v-for="(_, idx) in draftNames"
+            :key="idx"
+            class="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2"
+          >
+            <span class="text-xs font-mono text-slate-500 w-6">#{{ idx + 1 }}</span>
+            <input
+              v-model="draftNames[idx]"
+              type="text"
+              class="flex-1 bg-transparent text-sm text-slate-100 focus:outline-none"
+              :placeholder="`玩家 ${idx + 1}`"
+            />
+            <button
+              class="text-xs text-slate-500 hover:text-rose-400 disabled:opacity-30 cursor-pointer"
+              :disabled="draftNames.length <= 7"
+              title="移除（最少 7 人）"
+              @click="removeDraftPlayer(idx)"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <p v-if="setupError" class="text-sm text-rose-400">{{ setupError }}</p>
+
+        <div class="flex justify-end">
+          <button
+            class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold transition cursor-pointer"
+            @click="handleStartDraw"
+          >
+            開始依序抽籤（{{ draftNames.length }} 人）
+          </button>
+        </div>
+      </div>
+
+      <!-- Drawing Phase: Sequential Blind Draw -->
+      <div
+        v-else-if="store.phase === 'DRAWING' && store.currentDrawer && drawnRoleDef"
+        class="max-w-xl mx-auto rounded-2xl border border-indigo-700/60 bg-slate-900/90 p-6 md:p-8 text-center space-y-6"
+      >
+        <div class="text-xs font-semibold uppercase tracking-widest text-indigo-300">
+          依序盲抽階段 · 第 {{ store.currentDrawIndex + 1 }} / {{ store.players.length }} 位
+        </div>
+
+        <div v-if="!isRoleRevealed" class="space-y-5">
+          <div class="text-2xl font-bold text-slate-100">
+            請將裝置交給「#{{ store.currentDrawer.seatIndex + 1 }} {{ store.currentDrawer.name }}」
+          </div>
+          <p class="text-sm text-slate-400">
+            請確認周圍其他玩家皆已避開視線，再點擊下方按鈕抽取你的身份。
+          </p>
+          <button
+            class="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 font-semibold text-base transition cursor-pointer"
+            @click="isRoleRevealed = true"
+          >
+            我是 {{ store.currentDrawer.name }}，點擊抽籤
+          </button>
+        </div>
+
+        <div v-else class="space-y-5">
+          <div class="text-sm text-slate-400">
+            {{ store.currentDrawer.name }}，你抽到的角色是：
+          </div>
+          <div class="rounded-xl border border-slate-700 bg-slate-950/80 p-5 space-y-2">
+            <span
+              class="inline-block text-xs px-2.5 py-0.5 rounded-full font-semibold"
+              :class="teamBadgeClass(drawnRoleDef.id)"
+            >
+              {{ drawnRoleDef.team }} · {{ drawnRoleDef.defaultAlignment === 'GOOD' ? '善良陣營' : '邪惡陣營' }}
+            </span>
+            <div class="text-3xl font-extrabold text-slate-100">
+              {{ drawnRoleDef.name }}
+            </div>
+            <div class="text-xs text-slate-400">{{ drawnRoleDef.englishName }}</div>
+            <p class="text-sm text-slate-300 pt-2 leading-relaxed">
+              {{ drawnRoleDef.ability }}
+            </p>
+          </div>
+          <button
+            class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-semibold transition cursor-pointer"
+            @click="handleConfirmDraw"
+          >
+            {{
+              store.currentDrawIndex + 1 >= store.players.length
+                ? '我記住了，隱藏角色（最後一位）'
+                : '我記住了，隱藏角色並換下一位'
+            }}
+          </button>
+        </div>
+      </div>
+
+      <!-- Drawing Complete: Hand Grimoire Back to Storyteller -->
+      <div
+        v-else-if="store.phase === 'DRAWING' && store.isDrawComplete"
+        class="max-w-xl mx-auto rounded-2xl border border-amber-600/70 bg-slate-900/95 p-6 md:p-8 text-center space-y-5"
+      >
+        <div class="text-xs font-semibold uppercase tracking-widest text-amber-300">
+          全體抽籤完成 · 防窺交接
+        </div>
+        <div class="text-2xl font-bold text-slate-100">
+          請將魔典交還給說書人
+        </div>
+        <p class="text-sm text-slate-400">
+          所有 {{ store.players.length }} 位玩家皆已抽取角色。請勿繼續操作，將裝置交還給說書人後再開啟魔典。
+        </p>
+        <button
+          class="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 font-semibold transition cursor-pointer"
+          @click="handleFinishDraw"
+        >
+          我是說書人，開啟魔典並進入首夜
+        </button>
+      </div>
+
+      <!-- Main Grid -->
+      <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Players Grimoire -->
+        <section class="lg:col-span-7 space-y-3">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+            魔典座位表（點擊玩家查看 InfoHelper）
+          </h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              v-for="player in store.sortedPlayers"
+              :key="player.id"
+              class="rounded-xl border p-3.5 transition cursor-pointer"
+              :class="[
+                selectedPlayerId === player.id
+                  ? 'border-indigo-500 bg-slate-900 ring-1 ring-indigo-500/50'
+                  : 'border-slate-800 bg-slate-900/60 hover:border-slate-700',
+                !player.apparentAlive ? 'opacity-65' : '',
+              ]"
+              @click="selectedPlayerId = player.id"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="text-xs font-mono text-slate-500">#{{ player.seatIndex + 1 }}</span>
+                    <span class="font-semibold">{{ player.name }}</span>
+                    <span
+                      class="text-[11px] px-1.5 py-0.5 rounded font-semibold"
+                      :class="
+                        player.alignment === 'GOOD'
+                          ? 'bg-sky-950 text-sky-300 border border-sky-800'
+                          : 'bg-rose-950 text-rose-300 border border-rose-800'
+                      "
+                    >
+                      {{ player.alignment === 'GOOD' ? '善良' : '邪惡' }}
+                    </span>
+                    <span
+                      v-if="!player.isAlive"
+                      class="text-xs px-1.5 py-0.5 rounded bg-slate-800 text-slate-400"
+                    >
+                      死亡 {{ player.hasGhostVote ? '(有票)' : '(無票)' }}
+                    </span>
+                    <span
+                      v-else-if="!player.apparentAlive"
+                      class="text-xs px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-700"
+                    >
+                      假死中
+                    </span>
+                  </div>
+                  <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span
+                      class="text-xs px-2 py-0.5 rounded-md font-medium"
+                      :class="teamBadgeClass(player.trueRole)"
+                    >
+                      真實：{{ roleLabel(player.trueRole) }}
+                    </span>
+                    <span
+                      v-if="player.perceivedRole && player.perceivedRole !== player.trueRole"
+                      class="text-xs px-2 py-0.5 rounded-md bg-purple-900/70 text-purple-200 border border-purple-700/60"
+                    >
+                      以為：{{ roleLabel(player.perceivedRole) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tokens -->
+              <div v-if="player.tokens.length > 0" class="mt-2.5 flex flex-wrap gap-1.5">
+                <button
+                  v-for="tok in player.tokens"
+                  :key="tok.id"
+                  class="text-xs px-2 py-0.5 rounded bg-rose-950/90 border border-rose-700/60 text-rose-200 hover:bg-rose-900 cursor-pointer"
+                  title="點擊移除標記"
+                  @click.stop="store.removeToken(player.id, tok.id)"
+                >
+                  {{ tok.type }} ({{ tok.expiresAt }}) ×
+                </button>
+              </div>
+
+              <!-- Quick Actions -->
+              <div class="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap gap-1.5">
+                <button
+                  class="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  @click.stop="quickApplyToken(player.id, 'POISONED', 'NEXT_DUSK')"
+                >
+                  +中毒
+                </button>
+                <button
+                  class="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  @click.stop="quickApplyToken(player.id, 'DRUNK', 'NEXT_DUSK')"
+                >
+                  +醉酒
+                </button>
+                <button
+                  class="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-200 cursor-pointer"
+                  @click.stop="quickApplyToken(player.id, 'MADNESS', 'NEXT_DUSK')"
+                >
+                  +瘋狂
+                </button>
+                <button
+                  class="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-200 cursor-pointer"
+                  @click.stop="quickApplyToken(player.id, 'PROTECTED', 'NEXT_DAWN')"
+                >
+                  +保護
+                </button>
+                <button
+                  class="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-indigo-200 cursor-pointer"
+                  @click.stop="store.flipAlignment(player.id)"
+                >
+                  轉陣營
+                </button>
+                <button
+                  v-if="player.apparentAlive"
+                  class="text-xs px-2 py-1 rounded bg-purple-900/70 hover:bg-purple-800 text-purple-100 cursor-pointer"
+                  @click.stop="store.queueNightDeath(player.id, null, null, '惡魔夜間攻擊')"
+                >
+                  加入夜死佇列
+                </button>
+                <button
+                  v-if="player.apparentAlive"
+                  class="text-xs px-2 py-1 rounded bg-rose-900/70 hover:bg-rose-800 text-rose-100 cursor-pointer"
+                  @click.stop="store.executePlayer(player.id)"
+                >
+                  處決
+                </button>
+                <button
+                  v-else
+                  class="text-xs px-2 py-1 rounded bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 cursor-pointer"
+                  @click.stop="store.revivePlayer(player.id)"
+                >
+                  復活
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Night Death Queue + InfoHelper + Night Queue + Logs -->
+        <aside class="lg:col-span-5 space-y-5">
+          <!-- Pending Night Deaths Queue -->
+          <div class="rounded-xl border border-purple-800/60 bg-slate-900/80 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold uppercase tracking-wider text-purple-300">
+                夜間死亡緩衝佇列 ({{ store.pendingNightDeaths.length }})
+              </h2>
+              <button
+                class="text-xs px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-500 disabled:opacity-40 font-medium cursor-pointer"
+                :disabled="store.pendingNightDeaths.length === 0"
+                @click="store.resolveDawnDeaths()"
+              >
+                黎明結算死亡
+              </button>
+            </div>
+            <div
+              v-if="store.pendingNightDeaths.length === 0"
+              class="text-xs text-slate-500"
+            >
+              目前無待結算的夜間死亡。
+            </div>
+            <div v-else class="space-y-1.5">
+              <div
+                v-for="item in store.pendingNightDeaths"
+                :key="item.id"
+                class="flex items-center justify-between text-xs rounded-lg bg-slate-950/70 border border-slate-800 p-2"
+              >
+                <span>
+                  {{ store.players.find((p) => p.id === item.targetPlayerId)?.name ?? '未知' }}
+                  — {{ item.reason }}
+                </span>
+                <button
+                  class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 cursor-pointer"
+                  @click="store.toggleNightDeathPrevented(item.id, !item.prevented, '說書人手動調整')"
+                >
+                  {{ item.prevented ? '已略過' : '正常結算' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- InfoHelper Panel -->
+          <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-indigo-300">
+              InfoHelper 防呆資訊計算器
+            </h2>
+
+            <div v-if="!selectedPlayer" class="text-sm text-slate-400">
+              請從左側選擇一名玩家。
+            </div>
+
+            <div v-else class="space-y-3">
+              <div
+                v-if="(selectedPlayer.perceivedRole ?? selectedPlayer.trueRole) === 'fortune_teller'"
+                class="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-slate-950/70 border border-slate-800"
+              >
+                <select
+                  v-model="ftTargetA"
+                  class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs"
+                >
+                  <option value="">占卜目標 A</option>
+                  <option v-for="p in store.sortedPlayers" :key="p.id" :value="p.id">
+                    #{{ p.seatIndex + 1 }} {{ p.name }}
+                  </option>
+                </select>
+                <select
+                  v-model="ftTargetB"
+                  class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs"
+                >
+                  <option value="">占卜目標 B</option>
+                  <option v-for="p in store.sortedPlayers" :key="p.id" :value="p.id">
+                    #{{ p.seatIndex + 1 }} {{ p.name }}
+                  </option>
+                </select>
+              </div>
+
+              <div v-if="selectedPlayerInfo">
+                <div
+                  class="rounded-lg p-3 border text-sm"
+                  :class="
+                    selectedPlayerInfo.isHealthy
+                      ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-200'
+                      : 'border-rose-700/70 bg-rose-950/60 text-rose-200'
+                  "
+                >
+                  <div class="font-bold">
+                    {{ selectedPlayer.name }}（{{ selectedPlayerInfo.roleName }}）—
+                    {{ selectedPlayerInfo.isHealthy ? '清醒且健康' : '狀態異常' }}
+                    <span v-if="selectedPlayerInfo.isMad" class="ml-1 text-amber-300">
+                      [瘋狂中]
+                    </span>
+                  </div>
+                  <p v-if="selectedPlayerInfo.warning" class="mt-1 font-semibold text-rose-300">
+                    ⚠️ {{ selectedPlayerInfo.warning }}
+                  </p>
+                  <p class="mt-1 text-slate-200">{{ selectedPlayerInfo.summary }}</p>
+                </div>
+
+                <ul
+                  v-if="selectedPlayerInfo.details.length > 0"
+                  class="mt-2 space-y-1 text-xs text-slate-300 list-disc list-inside"
+                >
+                  <li v-for="(d, idx) in selectedPlayerInfo.details" :key="idx">{{ d }}</li>
+                </ul>
+
+                <div
+                  v-if="selectedPlayerInfo.storytellerNotes.length > 0"
+                  class="mt-2 rounded-lg border border-amber-700/50 bg-amber-950/40 p-2.5 text-xs text-amber-200 space-y-1"
+                >
+                  <div class="font-semibold">說書人備註：</div>
+                  <p v-for="(note, idx) in selectedPlayerInfo.storytellerNotes" :key="idx">
+                    • {{ note }}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Night Queue -->
+          <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2.5">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+              夜間喚醒順序（{{ store.phase === 'FIRST_NIGHT' ? '首夜' : '他夜' }}）
+            </h2>
+            <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+              <div
+                v-for="item in store.currentNightQueue"
+                :key="item.role.id"
+                class="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5 text-xs"
+              >
+                <div class="flex items-center justify-between font-semibold text-slate-200">
+                  <span>{{ item.role.name }}</span>
+                  <span class="text-indigo-300">
+                    {{ item.players.map((p) => p.name).join('、') }}
+                  </span>
+                </div>
+                <p class="text-slate-400 mt-1">{{ item.role.storytellerPrompt }}</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Action Log -->
+          <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-2">
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
+              說書人日誌
+            </h2>
+            <div class="max-h-40 overflow-y-auto space-y-1 text-xs font-mono text-slate-400">
+              <div v-for="(log, idx) in [...store.actionLog].reverse()" :key="idx">
+                {{ log }}
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+</template>
