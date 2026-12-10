@@ -193,6 +193,8 @@ export interface GameSnapshot {
   drawPool: DrawSlot[];
   currentDrawIndex: number;
   nightStepIndex: number;
+  hasDrunkInSetup: boolean;
+  nightInfoRecords: Record<string, string>;
   demonBluffs: RoleId[];
   pendingNightDeaths: PendingNightDeath[];
   executedTodayPlayerId: string | null;

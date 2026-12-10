@@ -111,16 +111,22 @@ const groupedScriptRoles = computed(() => {
   }));
 });
 
-const isRoleCountMatched = computed(
-  () => selectedRoleIds.value.length === draftNames.value.length
+const requiredSetupSelectionCount = computed(
+  () => draftNames.value.length + (selectedRoleSet.value.has('drunk') ? 1 : 0)
 );
 
-function pruneInvalidBluffs(): void {
-  const roleSet = new Set(selectedRoleIds.value);
-  selectedDemonBluffs.value = selectedDemonBluffs.value.filter(
-    (id) => !roleSet.has(id)
-  );
-}
+const isRoleCountMatched = computed(
+  () => selectedRoleIds.value.length === requiredSetupSelectionCount.value
+);
+
+const inPlayRoleIdSetForBluffs = computed(() => {
+  const set = new Set<RoleId>();
+  for (const p of store.players) {
+    if (p.trueRole) set.add(p.trueRole);
+    if (p.perceivedRole) set.add(p.perceivedRole);
+  }
+  return set;
+});
 
 const availableDemonBluffs = computed(() =>
   store.currentScriptMeta.roles.filter(
@@ -128,7 +134,7 @@ const availableDemonBluffs = computed(() =>
       r.defaultAlignment === 'GOOD' &&
       r.id !== 'drunk' &&
       r.id !== 'lunatic' &&
-      !selectedRoleSet.value.has(r.id)
+      !inPlayRoleIdSetForBluffs.value.has(r.id)
   )
 );
 
@@ -136,26 +142,28 @@ const selectedDemonBluffSet = computed(() => new Set(selectedDemonBluffs.value))
 const isBluffsValid = computed(() => selectedDemonBluffs.value.length === 3);
 
 function toggleDemonBluff(roleId: RoleId): void {
-  setupError.value = '';
+  drunkSelectionError.value = '';
   const idx = selectedDemonBluffs.value.indexOf(roleId);
   if (idx >= 0) {
     selectedDemonBluffs.value.splice(idx, 1);
     return;
   }
   if (selectedDemonBluffs.value.length >= 3) {
-    setupError.value = '惡魔偽裝身份最多只能選擇 3 個，請先取消其中一個再改選。';
+    drunkSelectionError.value = '惡魔偽裝身份最多只能選擇 3 個，請先取消其中一個再改選。';
     return;
   }
   selectedDemonBluffs.value.push(roleId);
 }
 
 function handleAutoPickBluffs(): void {
-  setupError.value = '';
-  selectedDemonBluffs.value = store.pickRandomDemonBluffs(selectedRoleIds.value);
+  drunkSelectionError.value = '';
+  selectedDemonBluffs.value = store.pickRandomDemonBluffs([
+    ...inPlayRoleIdSetForBluffs.value,
+  ]);
 }
 
 function handleClearBluffs(): void {
-  setupError.value = '';
+  drunkSelectionError.value = '';
   selectedDemonBluffs.value = [];
 }
 
@@ -164,21 +172,21 @@ function toggleRoleSelection(roleId: RoleId): void {
   const idx = selectedRoleIds.value.indexOf(roleId);
   if (idx >= 0) {
     selectedRoleIds.value.splice(idx, 1);
-    pruneInvalidBluffs();
     return;
   }
-  if (selectedRoleIds.value.length >= draftNames.value.length) {
-    setupError.value = `已選滿 ${draftNames.value.length} 位角色，請先取消其他角色再改選。`;
+  const maxAllowed =
+    draftNames.value.length +
+    (roleId === 'drunk' || selectedRoleSet.value.has('drunk') ? 1 : 0);
+  if (selectedRoleIds.value.length >= maxAllowed) {
+    setupError.value = `已選滿 ${maxAllowed} 項角色，請先取消其他角色再改選。`;
     return;
   }
   selectedRoleIds.value.push(roleId);
-  pruneInvalidBluffs();
 }
 
 function handleAutoPickRoles(): void {
   setupError.value = '';
   selectedRoleIds.value = store.pickRandomRoleIds(draftNames.value.length);
-  pruneInvalidBluffs();
 }
 
 function handleClearRoles(): void {
@@ -226,20 +234,13 @@ function handleStartDraw(): void {
     setupError.value = roleValidation.value.errors.join('；');
     return;
   }
-  if (!isBluffsValid.value) {
-    setupError.value = `請先選滿 3 個惡魔偽裝身份（目前 ${selectedDemonBluffs.value.length} 個）`;
-    return;
-  }
   try {
     isRoleRevealed.value = false;
     isDrunkSelectionOpen.value = false;
     selectedDrunkPlayerId.value = '';
+    selectedDemonBluffs.value = [];
     drunkSelectionError.value = '';
-    store.startRoleDraw(
-      draftNames.value,
-      selectedRoleIds.value,
-      selectedDemonBluffs.value
-    );
+    store.startRoleDraw(draftNames.value, selectedRoleIds.value);
   } catch (err) {
     setupError.value = err instanceof Error ? err.message : '啟動抽籤失敗';
   }
@@ -250,46 +251,59 @@ function handleConfirmDraw(): void {
   store.confirmCurrentDraw();
 }
 
-const hasDrunkInPlay = computed(() =>
-  store.players.some((p) => p.trueRole === 'drunk')
+const hasDrunkInPlay = computed(
+  () =>
+    store.hasDrunkInSetup || store.players.some((p) => p.trueRole === 'drunk')
 );
 
 function handleFinishDraw(): void {
   if (hasDrunkInPlay.value) {
     const defaultDrunk =
-      store.players.find((p) => p.trueRole === 'drunk' && p.alignment === 'GOOD') ??
-      store.players.find((p) => p.alignment === 'GOOD');
+      store.players.find(
+        (p) =>
+          p.alignment === 'GOOD' &&
+          p.trueRole &&
+          ROLE_MAP[p.trueRole].team === 'Townsfolk'
+      ) ?? store.players.find((p) => p.alignment === 'GOOD');
     selectedDrunkPlayerId.value = defaultDrunk?.id ?? '';
-    drunkSelectionError.value = '';
-    isDrunkSelectionOpen.value = true;
-    return;
+  } else {
+    selectedDrunkPlayerId.value = '';
   }
-  store.finishDrawAndStartFirstNight();
-  if (store.players[0]) {
-    selectedPlayerId.value = store.players[0].id;
-  }
+  selectedDemonBluffs.value = [];
+  drunkSelectionError.value = '';
+  isDrunkSelectionOpen.value = true;
 }
 
 function handleConfirmDrunkSelection(): void {
   drunkSelectionError.value = '';
-  const target = store.players.find((p) => p.id === selectedDrunkPlayerId.value);
-  if (!target) {
-    drunkSelectionError.value = '請先選擇一位善良陣營玩家作為酒鬼對象';
-    return;
+  if (hasDrunkInPlay.value) {
+    const target = store.players.find((p) => p.id === selectedDrunkPlayerId.value);
+    if (!target) {
+      drunkSelectionError.value = '請先選擇一位善良陣營玩家作為酒鬼對象';
+      return;
+    }
+    if (target.alignment === 'EVIL') {
+      drunkSelectionError.value = '邪惡陣營玩家不可設為酒鬼／酒醉狀態';
+      return;
+    }
   }
-  if (target.alignment === 'EVIL') {
-    drunkSelectionError.value = '邪惡陣營玩家不可設為酒鬼／酒醉狀態';
+  if (!isBluffsValid.value) {
+    drunkSelectionError.value = `請先選滿 3 個惡魔偽裝身份（目前 ${selectedDemonBluffs.value.length} 個）`;
     return;
   }
   try {
-    store.finishDrawAndStartFirstNight(target.id);
+    store.finishDrawAndStartFirstNight(
+      hasDrunkInPlay.value ? selectedDrunkPlayerId.value : undefined,
+      selectedDemonBluffs.value
+    );
     isDrunkSelectionOpen.value = false;
     selectedDrunkPlayerId.value = '';
+    selectedDemonBluffs.value = [];
     if (store.players[0]) {
       selectedPlayerId.value = store.players[0].id;
     }
   } catch (err) {
-    drunkSelectionError.value = err instanceof Error ? err.message : '設定酒鬼失敗';
+    drunkSelectionError.value = err instanceof Error ? err.message : '設定失敗';
   }
 }
 
@@ -304,8 +318,48 @@ const guidePage = ref<number>(0);
 const isNightModalMinimized = ref<boolean>(false);
 const daySubStage = ref<'PRIVATE_CHAT' | 'PUBLIC_CHAT'>('PRIVATE_CHAT');
 const isVotingModalOpen = ref<boolean>(false);
+const votingNominatorId = ref<string>('');
 const votingNomineeId = ref<string>('');
 const votingVoterIds = ref<string[]>([]);
+const virginNotice = ref<string>('');
+
+const nightInfoRecordPlayerIds = ref<string[]>([]);
+const nightInfoRecordNote = ref<string>('');
+
+function displayRoleId(p: Player): RoleId | null {
+  if (p.trueRole === 'drunk') return p.perceivedRole ?? p.trueRole;
+  return p.trueRole;
+}
+
+function toggleNightInfoRecordPlayer(playerId: string): void {
+  const idx = nightInfoRecordPlayerIds.value.indexOf(playerId);
+  if (idx >= 0) {
+    nightInfoRecordPlayerIds.value.splice(idx, 1);
+  } else {
+    if (nightInfoRecordPlayerIds.value.length >= 2) {
+      nightInfoRecordPlayerIds.value.shift();
+    }
+    nightInfoRecordPlayerIds.value.push(playerId);
+  }
+}
+
+function saveNightInfoRecordForActor(actor: Player): void {
+  const chosenPlayers = store.sortedPlayers.filter((p) =>
+    nightInfoRecordPlayerIds.value.includes(p.id)
+  );
+  const playerPart =
+    chosenPlayers.length > 0
+      ? chosenPlayers
+          .map((p) => `${roleIcon(displayRoleId(p))}#${p.seatIndex + 1} ${p.name}`)
+          .join('、')
+      : '';
+  const notePart = nightInfoRecordNote.value.trim();
+  const combined = [playerPart, notePart].filter(Boolean).join('｜');
+  if (!combined) return;
+  store.recordNightInfo(actor.id, combined);
+  nightInfoRecordPlayerIds.value = [];
+  nightInfoRecordNote.value = '';
+}
 
 const majorityThreshold = computed(() =>
   Math.max(1, Math.ceil(store.apparentAlivePlayers.length / 2))
@@ -319,9 +373,43 @@ const votingVoterPlayers = computed(() =>
   store.sortedPlayers.filter((p) => votingVoterIds.value.includes(p.id))
 );
 
+function checkVirginOnNomination(): void {
+  virginNotice.value = '';
+  if (!votingNominatorId.value || !votingNomineeId.value) return;
+  const result = store.triggerVirginNomination(
+    votingNominatorId.value,
+    votingNomineeId.value
+  );
+  if (result.triggered) {
+    if (result.executedNominator) {
+      isVotingModalOpen.value = false;
+      votingNominatorId.value = '';
+      votingNomineeId.value = '';
+      votingVoterIds.value = [];
+    } else {
+      virginNotice.value = result.message;
+    }
+  }
+}
+
+function selectVotingNominator(playerId: string): void {
+  votingNominatorId.value = playerId;
+  checkVirginOnNomination();
+}
+
+function selectVotingNominee(playerId: string): void {
+  votingNomineeId.value = playerId;
+  checkVirginOnNomination();
+  if (isVotingModalOpen.value && votingNomineeId.value && isVoteMajority.value) {
+    handleExecuteFromVoting();
+  }
+}
+
 function openVotingModal(preselectNomineeId?: string): void {
+  votingNominatorId.value = '';
   votingNomineeId.value = preselectNomineeId ?? '';
   votingVoterIds.value = [];
+  virginNotice.value = '';
   isVotingModalOpen.value = true;
 }
 
@@ -335,6 +423,9 @@ function toggleVoter(playerId: string): void {
     votingVoterIds.value.splice(idx, 1);
   } else {
     votingVoterIds.value.push(playerId);
+    if (votingNomineeId.value && isVoteMajority.value) {
+      handleExecuteFromVoting();
+    }
   }
 }
 
@@ -352,14 +443,19 @@ function handleExecuteFromVoting(): void {
   consumeDeadVoterGhostVotes();
   const targetId = votingNomineeId.value;
   isVotingModalOpen.value = false;
+  votingNominatorId.value = '';
   votingNomineeId.value = '';
   votingVoterIds.value = [];
+  virginNotice.value = '';
   store.executePlayer(targetId);
 }
 
 function handleFailedVoteReset(): void {
   consumeDeadVoterGhostVotes();
+  votingNominatorId.value = '';
+  votingNomineeId.value = '';
   votingVoterIds.value = [];
+  virginNotice.value = '';
 }
 
 const isNightPhase = computed(
@@ -373,6 +469,14 @@ const showNightGuideModal = computed(
     !isNightModalMinimized.value &&
     !store.pendingAnnouncement &&
     !isSpyViewOpen.value
+);
+
+watch(
+  () => store.currentNightStep?.id,
+  () => {
+    nightInfoRecordPlayerIds.value = [];
+    nightInfoRecordNote.value = '';
+  }
 );
 
 watch(
@@ -1353,7 +1457,7 @@ function tokenBadgeClass(type: TokenType): string {
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-bold text-slate-100">
-                步驟 2：選擇本局角色（需選滿 {{ draftNames.length }} 個）
+                步驟 2：選擇本局角色（需選滿 {{ requiredSetupSelectionCount }} 項）
               </h2>
               <p v-if="targetTeamDistribution" class="text-xs text-slate-400 mt-0.5">
                 建議配置：
@@ -1375,6 +1479,9 @@ function tokenBadgeClass(type: TokenType): string {
                 <span v-if="selectedRoleSet.has('baron')" class="text-amber-300 ml-1.5">
                   （已含男爵 +2 外來者）
                 </span>
+                <span v-if="selectedRoleSet.has('drunk')" class="text-amber-300 ml-1.5">
+                  （已含酒鬼：需多選 1 位鎮民放入抽籤袋）
+                </span>
               </p>
             </div>
             <div class="flex items-center gap-2">
@@ -1386,7 +1493,7 @@ function tokenBadgeClass(type: TokenType): string {
                       : 'bg-slate-800 text-slate-300 border border-slate-700'
                   "
                 >
-                  已選 {{ selectedRoleIds.length }} / {{ draftNames.length }}
+                  已選 {{ selectedRoleIds.length }} / {{ requiredSetupSelectionCount }}
                 </span>
               <button
                 class="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-xs font-medium text-white cursor-pointer"
@@ -1441,71 +1548,7 @@ function tokenBadgeClass(type: TokenType): string {
           </div>
         </div>
 
-        <!-- 步驟 3：選擇惡魔偽裝身份（3 個未出場善良角色） -->
-        <div class="pt-4 border-t border-slate-800 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 class="text-lg font-bold text-slate-100">
-                步驟 3：選擇惡魔偽裝身份（須選滿 3 個未出場善良角色）
-              </h2>
-              <p class="text-xs text-slate-400 mt-0.5">
-                僅列出未在步驟 2 出場的善良角色（已自動排除酒鬼與瘋子）。
-              </p>
-            </div>
-            <div class="flex items-center gap-2">
-              <span
-                class="text-xs font-semibold px-2.5 py-1 rounded-full"
-                :class="
-                  selectedDemonBluffs.length === 3
-                    ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-700/60'
-                    : 'bg-slate-800 text-slate-300 border border-slate-700'
-                "
-              >
-                偽裝 {{ selectedDemonBluffs.length }} / 3
-              </span>
-              <button
-                type="button"
-                class="px-3 py-1.5 rounded-lg bg-rose-800/80 hover:bg-rose-700 text-xs font-medium text-rose-100 cursor-pointer"
-                @click="handleAutoPickBluffs"
-              >
-                🎲 隨機偽裝
-              </button>
-              <button
-                type="button"
-                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-300 cursor-pointer"
-                :disabled="selectedDemonBluffs.length === 0"
-                @click="handleClearBluffs"
-              >
-                清空
-              </button>
-            </div>
-          </div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
-            <button
-              v-for="role in availableDemonBluffs"
-              :key="role.id"
-              type="button"
-              class="flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer"
-              :class="
-                selectedDemonBluffSet.has(role.id)
-                  ? 'border-rose-500 bg-rose-950/60 text-rose-100 ring-1 ring-rose-500/40'
-                  : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
-              "
-              :title="role.ability"
-              @click="toggleDemonBluff(role.id)"
-            >
-              <span class="text-base shrink-0">{{ role.icon }}</span>
-              <span class="truncate font-medium flex-1">{{ role.name }}</span>
-              <span
-                v-if="selectedDemonBluffSet.has(role.id)"
-                class="text-rose-400 font-bold shrink-0"
-              >
-                ✓
-              </span>
-            </button>
-          </div>
-        </div>
 
         <p v-if="duplicateNameSet.size > 0" class="text-sm text-rose-400">
           ⚠️ 偵測到重複的玩家名稱（{{ [...duplicateNameSet].join('、') }}），請修改後再開始抽籤。
@@ -1524,17 +1567,14 @@ function tokenBadgeClass(type: TokenType): string {
         <div class="flex flex-wrap items-center justify-end gap-3">
           <span v-if="!isRoleCountMatched" class="text-xs text-amber-300">
             還需{{
-              selectedRoleIds.length < draftNames.length
-                ? `再選 ${draftNames.length - selectedRoleIds.length} 個角色`
-                : `取消 ${selectedRoleIds.length - draftNames.length} 個角色`
+              selectedRoleIds.length < requiredSetupSelectionCount
+                ? `再選 ${requiredSetupSelectionCount - selectedRoleIds.length} 個角色`
+                : `取消 ${selectedRoleIds.length - requiredSetupSelectionCount} 個角色`
             }}才能開始抽籤
-          </span>
-          <span v-else-if="roleValidation.valid && !isBluffsValid" class="text-xs text-amber-300">
-            還需再選 {{ 3 - selectedDemonBluffs.length }} 個惡魔偽裝才能開始抽籤
           </span>
           <button
             class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-semibold transition cursor-pointer"
-            :disabled="duplicateNameSet.size > 0 || !roleValidation.valid || !isBluffsValid"
+            :disabled="duplicateNameSet.size > 0 || !roleValidation.valid"
             @click="handleStartDraw"
           >
             開始依序抽籤（{{ draftNames.length }} 人）
@@ -1623,74 +1663,148 @@ function tokenBadgeClass(type: TokenType): string {
         >
           {{
             hasDrunkInPlay
-              ? '我是說書人，開啟魔典並選擇酒醉對象'
-              : '我是說書人，開啟魔典並進入首夜'
+              ? '我是說書人，開啟魔典（配置酒鬼與惡魔偽裝）'
+              : '我是說書人，開啟魔典（選擇惡魔偽裝）'
           }}
         </button>
       </div>
 
-      <!-- Post-Draw Drunk Assignment (Only if Drunk is in play; Evil players disabled) -->
+      <!-- Post-Draw Storyteller Setup: Drunk Assignment (if in play) + 3 Demon Bluffs -->
       <div
         v-else-if="store.phase === 'DRAWING' && store.isDrawComplete && isDrunkSelectionOpen"
-        class="max-w-2xl mx-auto rounded-2xl border border-amber-600/70 bg-slate-900/95 p-6 md:p-8 space-y-5"
+        class="max-w-3xl mx-auto rounded-2xl border border-amber-600/70 bg-slate-900/95 p-6 md:p-8 space-y-6"
       >
         <div class="space-y-1 text-center">
           <div class="text-xs font-semibold uppercase tracking-widest text-amber-300">
-            酒鬼設定 · 選擇酒醉狀態
+            抽籤完成 · 說書人開局配置
           </div>
           <h2 class="text-2xl font-bold text-slate-100">
-            🍺 指定酒鬼／酒醉對象
+            {{ hasDrunkInPlay ? '🍺 指定酒醉對象 & 🎭 選擇惡魔偽裝' : '🎭 選擇惡魔 3 個偽裝身份' }}
           </h2>
-          <p class="text-sm text-slate-400">
-            本局包含「酒鬼」，請選擇一位善良陣營玩家進入酒醉狀態（邪惡陣營不可選擇）。
-          </p>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            v-for="p in store.sortedPlayers"
-            :key="p.id"
-            type="button"
-            :disabled="p.alignment === 'EVIL'"
-            class="flex items-center justify-between gap-2 rounded-xl border p-3 text-left transition"
-            :class="
-              p.alignment === 'EVIL'
-                ? 'border-slate-800 bg-slate-950/40 opacity-45 cursor-not-allowed'
-                : selectedDrunkPlayerId === p.id
-                  ? 'border-amber-500 bg-amber-950/60 ring-1 ring-amber-500/50 cursor-pointer'
-                  : 'border-slate-800 bg-slate-950/80 hover:border-slate-600 cursor-pointer'
-            "
-            @click="selectedDrunkPlayerId = p.id"
-          >
-            <div class="min-w-0">
-              <div class="text-sm font-semibold text-slate-100 truncate">
-                #{{ p.seatIndex + 1 }} {{ p.name }}
+        <!-- Section A: Drunk Assignment -->
+        <div v-if="hasDrunkInPlay" class="space-y-3 pt-2 border-t border-slate-800">
+          <div>
+            <h3 class="text-base font-bold text-amber-300">
+              1. 指定酒鬼／酒醉對象（邪惡陣營不可選）
+            </h3>
+            <p class="text-xs text-slate-400">
+              該玩家將保留他抽到的鎮民假身份，並在魔典中標記為「🍺 酒醉（酒鬼）」。
+            </p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              v-for="p in store.sortedPlayers"
+              :key="p.id"
+              type="button"
+              :disabled="p.alignment === 'EVIL'"
+              class="flex items-center justify-between gap-2 rounded-xl border p-3 text-left transition"
+              :class="
+                p.alignment === 'EVIL'
+                  ? 'border-slate-800 bg-slate-950/40 opacity-45 cursor-not-allowed'
+                  : selectedDrunkPlayerId === p.id
+                    ? 'border-amber-500 bg-amber-950/60 ring-1 ring-amber-500/50 cursor-pointer'
+                    : 'border-slate-800 bg-slate-950/80 hover:border-slate-600 cursor-pointer'
+              "
+              @click="selectedDrunkPlayerId = p.id"
+            >
+              <div class="min-w-0">
+                <div class="text-sm font-semibold text-slate-100 truncate">
+                  #{{ p.seatIndex + 1 }} {{ p.name }}
+                </div>
+                <div class="text-xs text-slate-400 mt-0.5">
+                  抽到：{{ roleIcon(p.perceivedRole) }} {{ roleLabel(p.perceivedRole) }}
+                </div>
               </div>
-              <div class="text-xs text-slate-400 mt-0.5">
-                抽到：{{ roleIcon(p.perceivedRole) }} {{ roleLabel(p.perceivedRole) }}
+              <div class="shrink-0 text-right">
+                <span
+                  v-if="p.alignment === 'EVIL'"
+                  class="inline-block text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60"
+                >
+                  邪惡不可選
+                </span>
+                <span
+                  v-else-if="selectedDrunkPlayerId === p.id"
+                  class="inline-block text-[11px] px-2 py-0.5 rounded-full bg-amber-900 text-amber-200 border border-amber-600/70 font-semibold"
+                >
+                  🍺 酒醉對象
+                </span>
+                <span
+                  v-else
+                  class="inline-block text-[11px] px-2 py-0.5 rounded-full bg-sky-950 text-sky-300 border border-sky-800/60"
+                >
+                  善良可選
+                </span>
               </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Section B: Demon Bluffs (Post-Draw) -->
+        <div class="space-y-3 pt-2 border-t border-slate-800">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-rose-300">
+                {{ hasDrunkInPlay ? '2. ' : '' }}選擇惡魔偽裝身份（須選滿 3 個）
+              </h3>
+              <p class="text-xs text-slate-400">
+                僅列出未在場上的善良角色（已自動避開所有玩家抽到的角色）。
+              </p>
             </div>
-            <div class="shrink-0 text-right">
+            <div class="flex items-center gap-2">
               <span
-                v-if="p.alignment === 'EVIL'"
-                class="inline-block text-[11px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-800/60"
+                class="text-xs font-semibold px-2.5 py-1 rounded-full"
+                :class="
+                  selectedDemonBluffs.length === 3
+                    ? 'bg-emerald-950/90 text-emerald-300 border border-emerald-700/60'
+                    : 'bg-slate-800 text-slate-300 border border-slate-700'
+                "
               >
-                邪惡不可選
+                偽裝 {{ selectedDemonBluffs.length }} / 3
               </span>
-              <span
-                v-else-if="selectedDrunkPlayerId === p.id"
-                class="inline-block text-[11px] px-2 py-0.5 rounded-full bg-amber-900 text-amber-200 border border-amber-600/70 font-semibold"
+              <button
+                type="button"
+                class="px-3 py-1.5 rounded-lg bg-rose-800/80 hover:bg-rose-700 text-xs font-medium text-rose-100 cursor-pointer"
+                @click="handleAutoPickBluffs"
               >
-                🍺 酒醉對象
-              </span>
-              <span
-                v-else
-                class="inline-block text-[11px] px-2 py-0.5 rounded-full bg-sky-950 text-sky-300 border border-sky-800/60"
+                🎲 隨機偽裝
+              </button>
+              <button
+                type="button"
+                class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-medium text-slate-300 cursor-pointer"
+                :disabled="selectedDemonBluffs.length === 0"
+                @click="handleClearBluffs"
               >
-                善良可選
-              </span>
+                清空
+              </button>
             </div>
-          </button>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            <button
+              v-for="role in availableDemonBluffs"
+              :key="role.id"
+              type="button"
+              class="flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer"
+              :class="
+                selectedDemonBluffSet.has(role.id)
+                  ? 'border-rose-500 bg-rose-950/60 text-rose-100 ring-1 ring-rose-500/40'
+                  : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
+              "
+              :title="role.ability"
+              @click="toggleDemonBluff(role.id)"
+            >
+              <span class="text-base shrink-0">{{ role.icon }}</span>
+              <span class="truncate font-medium flex-1">{{ role.name }}</span>
+              <span
+                v-if="selectedDemonBluffSet.has(role.id)"
+                class="text-rose-400 font-bold shrink-0"
+              >
+                ✓
+              </span>
+            </button>
+          </div>
         </div>
 
         <p v-if="drunkSelectionError" class="text-sm text-rose-400 text-center">
@@ -1698,11 +1812,15 @@ function tokenBadgeClass(type: TokenType): string {
         </p>
 
         <button
-          class="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 font-semibold transition cursor-pointer"
-          :disabled="!selectedDrunkPlayerId"
+          class="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed font-semibold transition cursor-pointer"
+          :disabled="(hasDrunkInPlay && !selectedDrunkPlayerId) || !isBluffsValid"
           @click="handleConfirmDrunkSelection"
         >
-          確認酒醉對象並進入首夜
+          {{
+            !isBluffsValid
+              ? `請先選滿 3 個惡魔偽裝身份（目前 ${selectedDemonBluffs.length}/3）`
+              : '確認設定並進入首夜'
+          }}
         </button>
       </div>
 
@@ -1817,12 +1935,18 @@ function tokenBadgeClass(type: TokenType): string {
                   <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span
                       class="text-xs px-2 py-0.5 rounded-md font-medium"
-                      :class="teamBadgeClass(player.trueRole)"
+                      :class="teamBadgeClass(displayRoleId(player))"
                     >
-                      真實：{{ roleIcon(player.trueRole) }} {{ roleLabel(player.trueRole) }}
+                      {{ player.trueRole === 'drunk' ? '身份：' : '真實：' }}{{ roleIcon(displayRoleId(player)) }} {{ roleLabel(displayRoleId(player)) }}
                     </span>
                     <span
-                      v-if="player.perceivedRole && player.perceivedRole !== player.trueRole"
+                      v-if="player.trueRole === 'drunk'"
+                      class="text-xs px-2 py-0.5 rounded-md bg-amber-950/90 text-amber-200 border border-amber-600/70 font-semibold"
+                    >
+                      🍺 酒醉（酒鬼）
+                    </span>
+                    <span
+                      v-else-if="player.perceivedRole && player.perceivedRole !== player.trueRole"
                       class="text-xs px-2 py-0.5 rounded-md bg-purple-900/70 text-purple-200 border border-purple-700/60"
                     >
                       以為：{{ roleIcon(player.perceivedRole) }} {{ roleLabel(player.perceivedRole) }}
@@ -2245,12 +2369,18 @@ function tokenBadgeClass(type: TokenType): string {
             <div class="mt-2 flex flex-wrap gap-1.5">
               <span
                 class="text-xs px-2 py-0.5 rounded-md font-medium"
-                :class="teamBadgeClass(selectedPlayer.trueRole)"
+                :class="teamBadgeClass(displayRoleId(selectedPlayer))"
               >
-                真實：{{ roleIcon(selectedPlayer.trueRole) }} {{ roleLabel(selectedPlayer.trueRole) }}
+                {{ selectedPlayer.trueRole === 'drunk' ? '身份：' : '真實：' }}{{ roleIcon(displayRoleId(selectedPlayer)) }} {{ roleLabel(displayRoleId(selectedPlayer)) }}
               </span>
               <span
-                v-if="selectedPlayer.perceivedRole && selectedPlayer.perceivedRole !== selectedPlayer.trueRole"
+                v-if="selectedPlayer.trueRole === 'drunk'"
+                class="text-xs px-2 py-0.5 rounded-md bg-amber-950/90 text-amber-200 border border-amber-600/70 font-semibold"
+              >
+                🍺 酒醉（酒鬼）
+              </span>
+              <span
+                v-else-if="selectedPlayer.perceivedRole && selectedPlayer.perceivedRole !== selectedPlayer.trueRole"
                 class="text-xs px-2 py-0.5 rounded-md bg-purple-900/70 text-purple-200 border border-purple-700/60"
               >
                 以為：{{ roleIcon(selectedPlayer.perceivedRole) }} {{ roleLabel(selectedPlayer.perceivedRole) }}
@@ -2477,9 +2607,15 @@ function tokenBadgeClass(type: TokenType): string {
             </div>
             <div class="font-bold text-sm text-slate-100 truncate">{{ p.name }}</div>
             <div class="text-xs font-medium text-amber-200">
-              {{ roleIcon(p.trueRole) }} {{ roleLabel(p.trueRole) }}
+              {{ roleIcon(displayRoleId(p)) }} {{ roleLabel(displayRoleId(p)) }}
               <span
-                v-if="p.perceivedRole && p.perceivedRole !== p.trueRole"
+                v-if="p.trueRole === 'drunk'"
+                class="text-amber-300 font-semibold"
+              >
+                （🍺 酒醉／酒鬼）
+              </span>
+              <span
+                v-else-if="p.perceivedRole && p.perceivedRole !== p.trueRole"
                 class="text-purple-300"
               >
                 （以為：{{ roleIcon(p.perceivedRole) }} {{ roleLabel(p.perceivedRole) }}）
@@ -2617,8 +2753,11 @@ function tokenBadgeClass(type: TokenType): string {
                           : 'bg-sky-950 text-sky-300 border border-sky-800/60'
                       "
                     >
-                      {{ p.trueRole ? roleLabel(p.trueRole) : '未知' }}
-                      <template v-if="p.perceivedRole && p.perceivedRole !== p.trueRole">
+                      {{ roleIcon(displayRoleId(p)) }} {{ displayRoleId(p) ? roleLabel(displayRoleId(p)) : '未知' }}
+                      <template v-if="p.trueRole === 'drunk'">
+                        · 🍺 酒醉（酒鬼）
+                      </template>
+                      <template v-else-if="p.perceivedRole && p.perceivedRole !== p.trueRole">
                         （以為是 {{ roleLabel(p.perceivedRole) }}）
                       </template>
                     </span>
@@ -2690,6 +2829,63 @@ function tokenBadgeClass(type: TokenType): string {
                     <span class="opacity-80">({{ chip.playerLabel }})</span>
                   </span>
                 </div>
+
+                <!-- F4 / Info Role: View all players & Record what was shown -->
+                <div class="pt-2 border-t border-slate-800 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-semibold text-slate-300">
+                      📋 全場玩家一覽（點選欲指向／紀錄之玩家）：
+                    </span>
+                    <span
+                      v-if="store.nightInfoRecords[p.id]"
+                      class="text-[11px] text-emerald-300 font-semibold"
+                    >
+                      已紀錄：{{ store.nightInfoRecords[p.id] }}
+                    </span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button
+                      v-for="pl in store.sortedPlayers"
+                      :key="pl.id"
+                      type="button"
+                      class="flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] transition cursor-pointer"
+                      :class="
+                        nightInfoRecordPlayerIds.includes(pl.id)
+                          ? 'border-sky-500 bg-sky-950/60 text-sky-100 ring-1 ring-sky-500/40'
+                          : pl.alignment === 'EVIL'
+                            ? 'border-rose-900/60 bg-rose-950/25 text-rose-200 hover:border-rose-700'
+                            : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600'
+                      "
+                      @click="toggleNightInfoRecordPlayer(pl.id)"
+                    >
+                      <span class="flex items-center gap-1 min-w-0">
+                        <span class="shrink-0">{{ roleIcon(displayRoleId(pl)) }}</span>
+                        <span class="truncate font-medium">
+                          #{{ pl.seatIndex + 1 }} {{ pl.name }}
+                        </span>
+                      </span>
+                      <span class="shrink-0 text-[10px] opacity-80">
+                        {{ roleLabel(displayRoleId(pl)) }}
+                      </span>
+                    </button>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      v-model="nightInfoRecordNote"
+                      type="text"
+                      placeholder="補充說明（如：告知為洗衣婦／數字 1）"
+                      class="flex-1 min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                    />
+                    <button
+                      type="button"
+                      class="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-xs font-semibold text-white shrink-0 cursor-pointer"
+                      :disabled="nightInfoRecordPlayerIds.length === 0 && !nightInfoRecordNote.trim()"
+                      @click="saveNightInfoRecordForActor(p)"
+                    >
+                      📝 紀錄
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2733,7 +2929,7 @@ function tokenBadgeClass(type: TokenType): string {
               >
                 {{
                   currentNightSelectedTargets
-                    .map((t) => `${roleIcon(t.trueRole)} #${t.seatIndex + 1} ${t.name}（${roleLabel(t.trueRole)}）`)
+                    .map((t) => `${roleIcon(displayRoleId(t))} #${t.seatIndex + 1} ${t.name}（${roleLabel(displayRoleId(t))}）`)
                     .join('、')
                 }}
               </span>
@@ -2759,6 +2955,54 @@ function tokenBadgeClass(type: TokenType): string {
               >
                 🍺 {{ t.name }} {{ t.tokens.some((tok) => tok.type === 'DRUNK') ? '（已醉酒）' : '' }}
               </button>
+            </div>
+
+            <!-- Fortune Teller: Set Red Herring (柱) -->
+            <div
+              v-if="currentNightTargetConfig.kind === 'FORTUNE_TELLER'"
+              class="rounded-lg border border-rose-700/50 bg-rose-950/25 p-2.5 space-y-2"
+            >
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="font-semibold text-rose-300">
+                  🔴 設定占卜師紅鯡魚（柱，僅限善良陣營）：
+                </span>
+                <span class="text-rose-200 font-bold">
+                  {{
+                    (() => {
+                      const rh = store.players.find((pl) => pl.tokens.some((tok) => tok.type === 'RED_HERRING'));
+                      return rh ? `${roleIcon(displayRoleId(rh))} #${rh.seatIndex + 1} ${rh.name}` : '尚未設定';
+                    })()
+                  }}
+                </span>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button
+                  v-for="pl in store.sortedPlayers"
+                  :key="`rh-${pl.id}`"
+                  type="button"
+                  :disabled="pl.alignment === 'EVIL'"
+                  class="flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 text-left text-[11px] transition"
+                  :class="
+                    pl.alignment === 'EVIL'
+                      ? 'border-slate-800 bg-slate-950/30 opacity-40 cursor-not-allowed'
+                      : pl.tokens.some((tok) => tok.type === 'RED_HERRING')
+                        ? 'border-rose-500 bg-rose-950/70 text-rose-100 ring-1 ring-rose-500/50 cursor-pointer'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-600 cursor-pointer'
+                  "
+                  @click="store.applyToken(pl.id, 'RED_HERRING', null, 'PERMANENT')"
+                >
+                  <span class="flex items-center gap-1 min-w-0">
+                    <span class="shrink-0">{{ roleIcon(displayRoleId(pl)) }}</span>
+                    <span class="truncate font-medium">#{{ pl.seatIndex + 1 }} {{ pl.name }}</span>
+                  </span>
+                  <span
+                    v-if="pl.tokens.some((tok) => tok.type === 'RED_HERRING')"
+                    class="text-rose-300 font-bold shrink-0"
+                  >
+                    🔴柱
+                  </span>
+                </button>
+              </div>
             </div>
 
             <!-- Fortune Teller Result -->
@@ -2791,13 +3035,13 @@ function tokenBadgeClass(type: TokenType): string {
                 @click="toggleNightTarget(candidate.id)"
               >
                 <span class="flex items-center gap-1.5 min-w-0">
-                  <span class="text-base shrink-0">{{ roleIcon(candidate.trueRole) }}</span>
+                  <span class="text-base shrink-0">{{ roleIcon(displayRoleId(candidate)) }}</span>
                   <span class="min-w-0">
                     <span class="block truncate font-medium">
                       #{{ candidate.seatIndex + 1 }} {{ candidate.name }}
                     </span>
                     <span class="block truncate text-[10px] text-slate-400">
-                      {{ roleLabel(candidate.trueRole) }}
+                      {{ roleLabel(displayRoleId(candidate)) }}{{ candidate.trueRole === 'drunk' ? ' · 🍺酒鬼' : '' }}
                     </span>
                   </span>
                 </span>
@@ -2888,71 +3132,61 @@ function tokenBadgeClass(type: TokenType): string {
         </div>
 
         <div class="p-4 sm:p-5 space-y-4 overflow-y-auto">
-          <!-- Nominee Selection -->
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-slate-300">
-                1. 選擇誰被提名（處決候選人）：
-              </span>
-              <span
-                v-if="votingNomineeId"
-                class="text-xs font-bold text-rose-300"
+          <!-- 1. Nominator & 2. Nominee Dropdowns -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="space-y-1.5">
+              <label class="block text-xs font-semibold text-indigo-300">
+                1. 誰發起提名（提名者）：
+              </label>
+              <select
+                v-model="votingNominatorId"
+                class="w-full min-h-[42px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+                @change="checkVirginOnNomination()"
               >
-                目標：{{
-                  (() => {
-                    const nom = store.players.find((p) => p.id === votingNomineeId);
-                    return nom ? `${roleIcon(nom.trueRole)} #${nom.seatIndex + 1} ${nom.name}` : '';
-                  })()
-                }}
-              </span>
-              <span v-else class="text-xs text-amber-300">尚未選擇</span>
+                <option value="" disabled>請選擇發起提名玩家</option>
+                <option
+                  v-for="p in store.sortedPlayers"
+                  :key="`nom-${p.id}`"
+                  :value="p.id"
+                  :disabled="!p.apparentAlive"
+                >
+                  {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : '' }}
+                </option>
+              </select>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <button
-                v-for="p in store.sortedPlayers"
-                :key="p.id"
-                type="button"
-                class="flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer"
-                :class="
-                  votingNomineeId === p.id
-                    ? 'border-rose-500 bg-rose-950/70 text-rose-100 ring-1 ring-rose-500/50'
-                    : !p.apparentAlive
-                      ? 'border-slate-800/80 bg-slate-950/40 text-slate-400 hover:border-slate-600'
-                      : 'border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-600'
-                "
-                @click="votingNomineeId = p.id"
+
+            <div class="space-y-1.5">
+              <label class="block text-xs font-semibold text-rose-300">
+                2. 誰被提名（處決候選人）：
+              </label>
+              <select
+                v-model="votingNomineeId"
+                class="w-full min-h-[42px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500"
+                @change="selectVotingNominee(votingNomineeId)"
               >
-                <span class="flex items-center gap-1.5 min-w-0">
-                  <span class="text-base shrink-0">{{ roleIcon(p.trueRole) }}</span>
-                  <span class="min-w-0">
-                    <span class="block truncate font-semibold">
-                      #{{ p.seatIndex + 1 }} {{ p.name }}
-                    </span>
-                    <span class="block truncate text-[10px] text-slate-400">
-                      {{ roleLabel(p.trueRole) }}
-                    </span>
-                  </span>
-                </span>
-                <span
-                  v-if="votingNomineeId === p.id"
-                  class="text-[10px] font-bold text-rose-300 shrink-0"
+                <option value="" disabled>請選擇被提名玩家</option>
+                <option
+                  v-for="p in store.sortedPlayers"
+                  :key="`target-${p.id}`"
+                  :value="p.id"
                 >
-                  🎯 被提名
-                </span>
-                <span
-                  v-else-if="!p.apparentAlive"
-                  class="text-[10px] text-slate-500 shrink-0"
-                >
-                  已死
-                </span>
-              </button>
+                  {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : '' }}
+                </option>
+              </select>
             </div>
           </div>
 
-          <!-- Voters Grid -->
-          <div class="space-y-2">
+          <div
+            v-if="virginNotice"
+            class="rounded-xl border border-amber-500/70 bg-amber-950/50 px-3 py-2.5 text-xs text-amber-200 font-medium"
+          >
+            ⚡ {{ virginNotice }}
+          </div>
+
+          <!-- 3. Voters Grid -->
+          <div class="space-y-2 pt-2 border-t border-slate-800">
             <div class="text-xs font-semibold text-slate-300">
-              2. 點選上票（舉手）玩家：
+              3. 點選上票（舉手）玩家（達 {{ majorityThreshold }} 票即刻處決入夜）：
             </div>
             <div class="grid grid-cols-2 gap-2">
               <button
@@ -2971,13 +3205,13 @@ function tokenBadgeClass(type: TokenType): string {
                 @click="toggleVoter(voter.id)"
               >
                 <span class="flex items-center gap-1.5 min-w-0">
-                  <span class="text-base shrink-0">{{ roleIcon(voter.trueRole) }}</span>
+                  <span class="text-base shrink-0">{{ roleIcon(displayRoleId(voter)) }}</span>
                   <span class="min-w-0">
                     <span class="block truncate font-semibold">
                       #{{ voter.seatIndex + 1 }} {{ voter.name }}
                     </span>
                     <span class="block truncate text-[10px] text-slate-400">
-                      {{ roleLabel(voter.trueRole) }}
+                      {{ roleLabel(displayRoleId(voter)) }}
                       <template v-if="voter.trueRole === 'butler'"> · 🎩需跟主人</template>
                     </span>
                   </span>

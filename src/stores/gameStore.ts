@@ -87,6 +87,7 @@ export function validateRoleSelection(
   if (roleSet.has('vigormortis')) outsiderDelta -= 1;
 
   const hasGodfather = roleSet.has('godfather');
+  const hasDrunk = roleSet.has('drunk');
   const rawOutsider = base.Outsider + outsiderDelta;
   const allowedOutsiders = hasGodfather
     ? Array.from(new Set([Math.max(0, rawOutsider - 1), Math.max(0, rawOutsider + 1)]))
@@ -94,7 +95,9 @@ export function validateRoleSelection(
 
   const defaultOutsider = allowedOutsiders[0]!;
   const totalGoodTarget = base.Townsfolk + base.Outsider;
-  const defaultTownsfolk = Math.max(0, totalGoodTarget - defaultOutsider);
+  const drunkExtraTownsfolk = hasDrunk ? 1 : 0;
+  const defaultTownsfolk =
+    Math.max(0, totalGoodTarget - defaultOutsider) + drunkExtraTownsfolk;
 
   const counts = { Townsfolk: 0, Outsider: 0, Minion: 0, Demon: 0 };
   let evilCount = 0;
@@ -105,9 +108,14 @@ export function validateRoleSelection(
     if (def.defaultAlignment === 'EVIL') evilCount += 1;
   }
 
+  const requiredSelectionTotal = playerCount + drunkExtraTownsfolk;
   const errors: string[] = [];
-  if (roleIds.length !== playerCount) {
-    errors.push(`請選滿 ${playerCount} 個角色（目前 ${roleIds.length} 個）`);
+  if (roleIds.length !== requiredSelectionTotal) {
+    errors.push(
+      hasDrunk
+        ? `已選「酒鬼」，須多選 1 位鎮民放入抽籤袋（共須選 ${requiredSelectionTotal} 項，目前 ${roleIds.length} 項）`
+        : `請選滿 ${playerCount} 個角色（目前 ${roleIds.length} 個）`
+    );
   }
   if (roleIds.length > 0 && evilCount === 0) {
     errors.push('不可全部選擇善良陣營，必須包含邪惡陣營（爪牙與惡魔）');
@@ -121,9 +129,14 @@ export function validateRoleSelection(
   if (!allowedOutsiders.includes(counts.Outsider)) {
     errors.push(`外來者須為 ${allowedOutsiders.join(' 或 ')} 位（目前 ${counts.Outsider} 位）`);
   } else {
-    const expectedTownsfolk = Math.max(0, totalGoodTarget - counts.Outsider);
+    const expectedTownsfolk =
+      Math.max(0, totalGoodTarget - counts.Outsider) + drunkExtraTownsfolk;
     if (counts.Townsfolk !== expectedTownsfolk) {
-      errors.push(`鎮民須為 ${expectedTownsfolk} 位（目前 ${counts.Townsfolk} 位）`);
+      errors.push(
+        hasDrunk
+          ? `鎮民須為 ${expectedTownsfolk} 位（含酒鬼假身份 +1，目前 ${counts.Townsfolk} 位）`
+          : `鎮民須為 ${expectedTownsfolk} 位（目前 ${counts.Townsfolk} 位）`
+      );
     }
   }
 
@@ -149,6 +162,8 @@ export const useGameStore = defineStore('game', () => {
   const drawPool = ref<DrawSlot[]>([]);
   const currentDrawIndex = ref<number>(0);
   const nightStepIndex = ref<number>(0);
+  const hasDrunkInSetup = ref<boolean>(false);
+  const nightInfoRecords = ref<Record<string, string>>({});
   const demonBluffs = ref<RoleId[]>([]);
   const pendingNightDeaths = ref<PendingNightDeath[]>([]);
   const executedTodayPlayerId = ref<string | null>(null);
@@ -168,6 +183,8 @@ export const useGameStore = defineStore('game', () => {
     drawPool: DrawSlot[];
     currentDrawIndex: number;
     nightStepIndex?: number;
+    hasDrunkInSetup?: boolean;
+    nightInfoRecords?: Record<string, string>;
     demonBluffs: RoleId[];
     pendingNightDeaths: PendingNightDeath[];
     executedTodayPlayerId: string | null;
@@ -199,6 +216,12 @@ export const useGameStore = defineStore('game', () => {
       if (typeof parsed.nightStepIndex === 'number') {
         nightStepIndex.value = parsed.nightStepIndex;
       }
+      if (typeof parsed.hasDrunkInSetup === 'boolean') {
+        hasDrunkInSetup.value = parsed.hasDrunkInSetup;
+      }
+      if (parsed.nightInfoRecords && typeof parsed.nightInfoRecords === 'object') {
+        nightInfoRecords.value = parsed.nightInfoRecords;
+      }
       if (Array.isArray(parsed.demonBluffs)) demonBluffs.value = parsed.demonBluffs;
       if (Array.isArray(parsed.pendingNightDeaths)) {
         pendingNightDeaths.value = parsed.pendingNightDeaths;
@@ -226,6 +249,8 @@ export const useGameStore = defineStore('game', () => {
         drawPool: drawPool.value,
         currentDrawIndex: currentDrawIndex.value,
         nightStepIndex: nightStepIndex.value,
+        hasDrunkInSetup: hasDrunkInSetup.value,
+        nightInfoRecords: nightInfoRecords.value,
         demonBluffs: demonBluffs.value,
         pendingNightDeaths: pendingNightDeaths.value,
         executedTodayPlayerId: executedTodayPlayerId.value,
@@ -250,6 +275,8 @@ export const useGameStore = defineStore('game', () => {
     drawPool.value = [];
     currentDrawIndex.value = 0;
     nightStepIndex.value = 0;
+    hasDrunkInSetup.value = false;
+    nightInfoRecords.value = {};
     demonBluffs.value = [];
     pendingNightDeaths.value = [];
     executedTodayPlayerId.value = null;
@@ -405,6 +432,8 @@ export const useGameStore = defineStore('game', () => {
       drawPool: drawPool.value,
       currentDrawIndex: currentDrawIndex.value,
       nightStepIndex: nightStepIndex.value,
+      hasDrunkInSetup: hasDrunkInSetup.value,
+      nightInfoRecords: nightInfoRecords.value,
       demonBluffs: demonBluffs.value,
       pendingNightDeaths: pendingNightDeaths.value,
       executedTodayPlayerId: executedTodayPlayerId.value,
@@ -430,6 +459,8 @@ export const useGameStore = defineStore('game', () => {
     drawPool.value = prev.drawPool;
     currentDrawIndex.value = prev.currentDrawIndex;
     nightStepIndex.value = prev.nightStepIndex ?? 0;
+    hasDrunkInSetup.value = prev.hasDrunkInSetup ?? false;
+    nightInfoRecords.value = prev.nightInfoRecords ?? {};
     demonBluffs.value = prev.demonBluffs ?? [];
     pendingNightDeaths.value = prev.pendingNightDeaths;
     executedTodayPlayerId.value = prev.executedTodayPlayerId;
@@ -1217,36 +1248,21 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /**
-   * 依說書人指定的角色清單產生盲抽牌池（自動為酒鬼／瘋子配置未出場的假身份，並避開已選惡魔偽裝）
+   * 依說書人指定的角色清單產生盲抽牌池（酒鬼不進抽籤袋，改以多選的 1 位鎮民取代；瘋子自動配置假惡魔）
    */
-  function buildCustomRoleBag(
-    roleIds: RoleId[],
-    reservedBluffs: RoleId[] = []
-  ): DrawSlot[] {
+  function buildCustomRoleBag(roleIds: RoleId[]): DrawSlot[] {
     const scriptRoles = SCRIPT_MAP[activeScript.value].roles;
     const roleIdSet = new Set(roleIds);
-    const reservedSet = new Set(reservedBluffs);
-    const selectedDefs = roleIds.map((id) => {
-      const def = ROLE_MAP[id];
-      if (!def || def.script !== activeScript.value) {
-        throw new Error(`角色 ${id} 不屬於目前劇本`);
-      }
-      return def;
-    });
+    const selectedDefs = roleIds
+      .filter((id) => id !== 'drunk')
+      .map((id) => {
+        const def = ROLE_MAP[id];
+        if (!def || def.script !== activeScript.value) {
+          throw new Error(`角色 ${id} 不屬於目前劇本`);
+        }
+        return def;
+      });
 
-    const nonBluffTownsfolk = shuffleArray(
-      scriptRoles.filter(
-        (r) =>
-          r.team === 'Townsfolk' &&
-          !roleIdSet.has(r.id) &&
-          !reservedSet.has(r.id)
-      )
-    );
-    const fallbackTownsfolk = shuffleArray(
-      scriptRoles.filter((r) => r.team === 'Townsfolk' && !roleIdSet.has(r.id))
-    );
-    const unusedTownsfolk =
-      nonBluffTownsfolk.length > 0 ? nonBluffTownsfolk : fallbackTownsfolk;
     const demons = selectedDefs.filter((r) => r.team === 'Demon');
     const unusedDemons = shuffleArray(
       scriptRoles.filter((r) => r.team === 'Demon' && !roleIdSet.has(r.id))
@@ -1254,9 +1270,7 @@ export const useGameStore = defineStore('game', () => {
 
     const slots: DrawSlot[] = selectedDefs.map((r) => {
       let perceived = r.id;
-      if (r.id === 'drunk' && unusedTownsfolk.length > 0) {
-        perceived = unusedTownsfolk.pop()!.id;
-      } else if (r.id === 'lunatic') {
+      if (r.id === 'lunatic') {
         perceived = unusedDemons[0]?.id ?? demons[0]?.id ?? r.id;
       }
       return {
@@ -1270,10 +1284,18 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /**
-   * 依當前劇本與人數產生一組標準隨機角色 ID（供說書人一鍵帶入）
+   * 依當前劇本與人數產生一組標準隨機角色 ID（若抽到酒鬼則自動多帶 1 位鎮民）
    */
   function pickRandomRoleIds(playerCount: number): RoleId[] {
-    return buildRandomRoleBag(playerCount).map((slot) => slot.trueRole);
+    const slots = buildRandomRoleBag(playerCount);
+    const ids: RoleId[] = [];
+    for (const slot of slots) {
+      ids.push(slot.trueRole);
+      if (slot.trueRole === 'drunk' && slot.perceivedRole !== 'drunk') {
+        ids.push(slot.perceivedRole);
+      }
+    }
+    return ids;
   }
 
   /**
@@ -1296,11 +1318,7 @@ export const useGameStore = defineStore('game', () => {
   /**
    * 寫入所有玩家名稱並啟動「依序盲抽」流程（限制 7-15 人）
    */
-  function startRoleDraw(
-    names: string[],
-    selectedRoleIds?: RoleId[],
-    selectedDemonBluffs?: RoleId[]
-  ): void {
+  function startRoleDraw(names: string[], selectedRoleIds?: RoleId[]): void {
     const cleaned = names.map((n, idx) => n.trim() || `玩家 ${idx + 1}`);
     if (cleaned.length < 7 || cleaned.length > 15) {
       throw new Error('標準血染鐘樓局人數限制為 7 至 15 人');
@@ -1312,30 +1330,6 @@ export const useGameStore = defineStore('game', () => {
       const validation = validateRoleSelection(selectedRoleIds, cleaned.length);
       if (!validation.valid) {
         throw new Error(validation.errors[0] ?? '角色配置不符合遊戲規則');
-      }
-      if (!selectedDemonBluffs || selectedDemonBluffs.length !== 3) {
-        throw new Error('請先選滿 3 個惡魔偽裝身份');
-      }
-      if (new Set(selectedDemonBluffs).size !== 3) {
-        throw new Error('惡魔偽裝身份不可重複');
-      }
-    }
-
-    if (selectedDemonBluffs && selectedDemonBluffs.length > 0) {
-      const roleSet = new Set(selectedRoleIds ?? []);
-      const invalidBluff = selectedDemonBluffs.find((id) => {
-        const def = ROLE_MAP[id];
-        return (
-          !def ||
-          def.script !== activeScript.value ||
-          def.defaultAlignment !== 'GOOD' ||
-          id === 'drunk' ||
-          id === 'lunatic' ||
-          roleSet.has(id)
-        );
-      });
-      if (invalidBluff) {
-        throw new Error('惡魔偽裝身份必須是未出場的善良角色（不含酒鬼／瘋子）');
       }
     }
 
@@ -1353,12 +1347,13 @@ export const useGameStore = defineStore('game', () => {
       tokens: [],
     }));
 
-    const bluffs = selectedDemonBluffs ? [...selectedDemonBluffs] : [];
+    hasDrunkInSetup.value = Boolean(selectedRoleIds?.includes('drunk'));
     drawPool.value = selectedRoleIds
-      ? buildCustomRoleBag(selectedRoleIds, bluffs)
+      ? buildCustomRoleBag(selectedRoleIds)
       : buildRandomRoleBag(cleaned.length);
     currentDrawIndex.value = 0;
-    demonBluffs.value = bluffs;
+    demonBluffs.value = [];
+    nightInfoRecords.value = {};
     pendingNightDeaths.value = [];
     phase.value = 'DRAWING';
     dayCount.value = 0;
@@ -1391,12 +1386,20 @@ export const useGameStore = defineStore('game', () => {
   }
 
   /**
-   * 說書人拿回裝置後，若有酒鬼則套用指定的酒醉對象（邪惡陣營不可選），正式開啟魔典並進入首夜
+   * 說書人拿回裝置後，若有酒鬼則套用指定的酒醉對象（邪惡陣營不可選），並寫入 3 個惡魔偽裝，正式開啟魔典並進入首夜
    */
-  function finishDrawAndStartFirstNight(drunkPlayerId?: string): void {
+  function finishDrawAndStartFirstNight(
+    drunkPlayerId?: string,
+    selectedDemonBluffs?: RoleId[]
+  ): void {
     if (phase.value !== 'DRAWING') return;
 
     const currentDrunk = players.value.find((p) => p.trueRole === 'drunk');
+    const needsDrunk = hasDrunkInSetup.value || Boolean(currentDrunk);
+    if (needsDrunk && !drunkPlayerId) {
+      throw new Error('本局包含酒鬼，請先指定一位善良陣營玩家進入酒醉狀態');
+    }
+
     if (drunkPlayerId) {
       const target = players.value.find((p) => p.id === drunkPlayerId);
       if (!target) {
@@ -1404,6 +1407,12 @@ export const useGameStore = defineStore('game', () => {
       }
       if (target.alignment === 'EVIL') {
         throw new Error('邪惡陣營玩家不可設為酒鬼／酒醉狀態');
+      }
+    }
+
+    if (selectedDemonBluffs) {
+      if (selectedDemonBluffs.length !== 3 || new Set(selectedDemonBluffs).size !== 3) {
+        throw new Error('請選滿 3 個不重複的惡魔偽裝身份');
       }
     }
 
@@ -1419,8 +1428,9 @@ export const useGameStore = defineStore('game', () => {
           `說書人指定 ${target.name} 為酒鬼（原抽到酒鬼槽位的 ${currentDrunk.name} 恢復為 ${restoredRole ? ROLE_MAP[restoredRole].name : '原角色'}）`
         );
       } else {
+        target.trueRole = 'drunk';
         appendLog(
-          `說書人確認 ${target.name} 為酒鬼（以為自己是 ${target.perceivedRole ? ROLE_MAP[target.perceivedRole].name : '鎮民'}）`
+          `說書人確認 ${target.name} 為酒鬼（假身份為 ${target.perceivedRole ? ROLE_MAP[target.perceivedRole].name : '鎮民'}，已標記酒醉）`
         );
       }
       if (!hasToken(target, 'DRUNK')) {
@@ -1437,7 +1447,9 @@ export const useGameStore = defineStore('game', () => {
     drawPool.value = [];
     currentDrawIndex.value = 0;
     nightStepIndex.value = 0;
-    if (demonBluffs.value.length < 3) {
+    if (selectedDemonBluffs && selectedDemonBluffs.length === 3) {
+      demonBluffs.value = [...selectedDemonBluffs];
+    } else if (demonBluffs.value.length < 3) {
       const generated = generateDemonBluffs().filter(
         (id) => !demonBluffs.value.includes(id)
       );
@@ -1445,7 +1457,60 @@ export const useGameStore = defineStore('game', () => {
     }
     autoAssignRedHerring();
     phase.value = 'FIRST_NIGHT';
-    appendLog('說書人已接手魔典，進入首夜（已產生 3 個惡魔偽裝）');
+    appendLog('說書人已接手魔典，進入首夜（已配置 3 個惡魔偽裝）');
+  }
+
+  function recordNightInfo(playerId: string, summary: string): void {
+    const player = findPlayer(playerId);
+    if (!player) return;
+    saveSnapshot();
+    nightInfoRecords.value[playerId] = summary;
+    appendLog(`紀錄 ${player.name} 夜間獲得資訊：${summary}`);
+  }
+
+  function triggerVirginNomination(
+    nominatorId: string,
+    nomineeId: string
+  ): { triggered: boolean; executedNominator: boolean; message: string } {
+    if (phase.value !== 'DAY' || executedTodayPlayerId.value !== null) {
+      return { triggered: false, executedNominator: false, message: '目前非白天或今日已處決過' };
+    }
+    const nominator = findPlayer(nominatorId);
+    const nominee = findPlayer(nomineeId);
+    if (!nominator || !nominee) {
+      return { triggered: false, executedNominator: false, message: '找不到提名或被提名玩家' };
+    }
+    if (nominee.trueRole !== 'virgin' || hasToken(nominee, 'VIRGIN_USED')) {
+      return { triggered: false, executedNominator: false, message: '未觸發貞潔者能力' };
+    }
+
+    saveSnapshot();
+    nominee.tokens.push({
+      id: createId('tok'),
+      type: 'VIRGIN_USED',
+      sourcePlayerId: nominator.id,
+      expiresAt: 'PERMANENT',
+    });
+
+    const isTownsfolkNominator =
+      nominator.trueRole !== null && ROLE_MAP[nominator.trueRole].team === 'Townsfolk';
+
+    if (isPlayerHealthy(nominee) && isTownsfolkNominator) {
+      appendLog(`${nominator.name}（鎮民）提名貞潔者 ${nominee.name}，觸發貞潔者能力立即處決！`);
+      executePlayer(nominator.id);
+      return {
+        triggered: true,
+        executedNominator: true,
+        message: `${nominator.name} 為鎮民且貞潔者健康，已立即處決 ${nominator.name} 並進入黑夜！`,
+      };
+    }
+
+    appendLog(`${nominator.name} 提名貞潔者 ${nominee.name}（未觸發處決，但貞潔者能力已消耗）`);
+    return {
+      triggered: true,
+      executedNominator: false,
+      message: `${nominee.name} 的貞潔者能力已消耗（因提名者非鎮民或貞潔者中毒／醉酒，無人死亡，繼續投票）。`,
+    };
   }
 
   return {
@@ -1457,6 +1522,8 @@ export const useGameStore = defineStore('game', () => {
     drawPool,
     currentDrawIndex,
     nightStepIndex,
+    hasDrunkInSetup,
+    nightInfoRecords,
     demonBluffs,
     pendingNightDeaths,
     executedTodayPlayerId,
@@ -1511,6 +1578,8 @@ export const useGameStore = defineStore('game', () => {
     flipAlignment,
     changePlayerRole,
     useGhostVote,
+    recordNightInfo,
+    triggerVirginNomination,
     getPlayerInfo,
   };
 });
