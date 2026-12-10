@@ -252,13 +252,24 @@ function teamBadgeClass(roleId: RoleId | null): string {
 
 <template>
   <div
-    class="min-h-screen bg-slate-950 text-slate-100 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4 md:p-6"
-    :class="showMobileBar ? 'pb-24 lg:pb-6' : 'pb-[max(1.5rem,env(safe-area-inset-bottom))]'"
+    class="bg-slate-950 text-slate-100 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4 md:p-6"
+    :class="
+      showMobileBar
+        ? 'h-[100dvh] overflow-hidden flex flex-col lg:block lg:h-auto lg:min-h-screen lg:overflow-visible pb-0 lg:pb-6'
+        : 'min-h-screen pb-[max(1.5rem,env(safe-area-inset-bottom))]'
+    "
   >
-    <div class="max-w-7xl mx-auto space-y-4 sm:space-y-6">
+    <div
+      class="max-w-7xl w-full mx-auto"
+      :class="
+        showMobileBar
+          ? 'flex-1 min-h-0 flex flex-col gap-3 lg:block lg:space-y-6'
+          : 'space-y-4 sm:space-y-6'
+      "
+    >
       <!-- Header / Toolbar -->
       <header
-        class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4"
+        class="shrink-0 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3.5 sm:p-4"
       >
         <div>
           <h1 class="text-lg sm:text-xl font-bold tracking-wide text-rose-400">
@@ -506,8 +517,11 @@ function teamBadgeClass(roleId: RoleId | null): string {
         </button>
       </div>
 
-      <!-- Main Grid -->
-      <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Main Grid (Single native scroll container on mobile, standard grid on desktop) -->
+      <div
+        v-else
+        class="flex-1 min-h-0 overflow-y-auto pb-20 lg:pb-0 lg:overflow-visible grid grid-cols-1 lg:grid-cols-12 gap-6 content-start"
+      >
         <!-- Left: Players Grimoire -->
         <section
           class="lg:col-span-7 space-y-3"
@@ -696,7 +710,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
         </section>
 
         <!-- Right: Night Death Queue + InfoHelper + Night Queue + Logs -->
-        <aside class="lg:col-span-5 space-y-5">
+        <aside class="lg:col-span-5 space-y-4 lg:space-y-5">
           <!-- Pending Night Deaths Queue -->
           <div
             class="rounded-xl border border-purple-800/60 bg-slate-900/80 p-4 space-y-3"
@@ -865,7 +879,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
               夜間喚醒順序（{{ store.phase === 'FIRST_NIGHT' ? '首夜' : '他夜' }}）
             </h2>
-            <div class="space-y-2 max-h-48 overflow-y-auto pr-1">
+            <div class="space-y-2 lg:max-h-48 lg:overflow-y-auto pr-1">
               <div
                 v-for="item in store.currentNightQueue"
                 :key="item.role.id"
@@ -890,7 +904,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
             <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-400">
               說書人日誌
             </h2>
-            <div class="max-h-64 lg:max-h-40 overflow-y-auto space-y-1 text-xs font-mono text-slate-400">
+            <div class="lg:max-h-40 lg:overflow-y-auto space-y-1 text-xs font-mono text-slate-400 pr-1">
               <div v-for="(log, idx) in [...store.actionLog].reverse()" :key="idx">
                 {{ log }}
               </div>
