@@ -446,7 +446,6 @@ export const useGameStore = defineStore('game', () => {
   function switchScript(scriptId: ScriptId): void {
     if (phase.value !== 'SETUP') return;
     if (activeScript.value === scriptId) return;
-    saveSnapshot();
     activeScript.value = scriptId;
     players.value = players.value.map((p) => ({
       ...p,

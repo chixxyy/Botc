@@ -289,6 +289,21 @@ function teamBadgeClass(roleId: RoleId | null): string {
   if (team === 'Minion') return 'bg-amber-900/70 text-amber-200 border border-amber-700/60';
   return 'bg-rose-900/80 text-rose-200 border border-rose-700/60';
 }
+
+function tokenBadgeClass(type: TokenType): string {
+  if (type === 'PROTECTED' || type === 'DEVILS_ADVOCATE') {
+    return 'bg-emerald-950/90 border border-emerald-600/70 text-emerald-200 hover:bg-emerald-900';
+  }
+  if (
+    type === 'VIRGIN_USED' ||
+    type === 'SLAYER_USED' ||
+    type === 'FOOL_USED' ||
+    type === 'BUTLER_MASTER'
+  ) {
+    return 'bg-slate-800/90 border border-slate-600/70 text-slate-300 hover:bg-slate-700';
+  }
+  return 'bg-rose-950/90 border border-rose-700/60 text-rose-200 hover:bg-rose-900';
+}
 </script>
 
 <template>
@@ -716,7 +731,8 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 <button
                   v-for="tok in player.tokens"
                   :key="tok.id"
-                  class="text-xs px-2 py-0.5 rounded bg-rose-950/90 border border-rose-700/60 text-rose-200 hover:bg-rose-900 cursor-pointer"
+                  class="text-xs px-2 py-0.5 rounded cursor-pointer"
+                  :class="tokenBadgeClass(tok.type)"
                   title="點擊移除標記"
                   @click.stop="store.removeToken(player.id, tok.id)"
                 >
@@ -922,8 +938,11 @@ function teamBadgeClass(roleId: RoleId | null): string {
                     :key="tok.id"
                     class="text-slate-200 leading-relaxed"
                   >
-                    <span class="font-semibold text-rose-200">
-                      【{{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）】
+                    <span
+                      class="inline-block font-semibold px-1.5 py-0.5 rounded mr-1"
+                      :class="tokenBadgeClass(tok.type)"
+                    >
+                      {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）
                     </span>
                     {{ TOKEN_EFFECTS[tok.type] }}
                   </div>
@@ -1129,7 +1148,8 @@ function teamBadgeClass(roleId: RoleId | null): string {
             <button
               v-for="tok in selectedPlayer.tokens"
               :key="tok.id"
-              class="min-h-[34px] text-xs px-2.5 py-1 rounded-lg bg-rose-950/90 border border-rose-700/60 text-rose-200 cursor-pointer"
+              class="min-h-[34px] text-xs px-2.5 py-1 rounded-lg cursor-pointer"
+              :class="tokenBadgeClass(tok.type)"
               @click="store.removeToken(selectedPlayer.id, tok.id)"
             >
               {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）×
@@ -1341,7 +1361,8 @@ function teamBadgeClass(roleId: RoleId | null): string {
               <span
                 v-for="tok in p.tokens"
                 :key="tok.id"
-                class="text-[10px] px-1.5 py-0.5 rounded bg-rose-950 border border-rose-700/60 text-rose-200"
+                class="text-[10px] px-1.5 py-0.5 rounded"
+                :class="tokenBadgeClass(tok.type)"
               >
                 {{ TOKEN_LABELS[tok.type] }}
               </span>
