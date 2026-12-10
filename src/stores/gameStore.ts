@@ -18,6 +18,7 @@ import type {
   RoleId,
   ScriptId,
   StatusToken,
+  StorytellerAnnouncement,
   TokenExpiration,
   TokenType,
 } from '../types/game';
@@ -57,6 +58,7 @@ export const useGameStore = defineStore('game', () => {
   const players = ref<Player[]>([]);
   const drawPool = ref<DrawSlot[]>([]);
   const currentDrawIndex = ref<number>(0);
+  const demonBluffs = ref<RoleId[]>([]);
   const pendingNightDeaths = ref<PendingNightDeath[]>([]);
   const executedTodayPlayerId = ref<string | null>(null);
   const winner = ref<Alignment | null>(null);
@@ -64,6 +66,7 @@ export const useGameStore = defineStore('game', () => {
   const actionLog = ref<string[]>([]);
   const history = ref<GameSnapshot[]>([]);
   const lastSavedAt = ref<number | null>(null);
+  const pendingAnnouncement = ref<StorytellerAnnouncement | null>(null);
 
   // ==================== Persistence (localStorage) ====================
   interface PersistedState {
@@ -73,6 +76,7 @@ export const useGameStore = defineStore('game', () => {
     players: Player[];
     drawPool: DrawSlot[];
     currentDrawIndex: number;
+    demonBluffs: RoleId[];
     pendingNightDeaths: PendingNightDeath[];
     executedTodayPlayerId: string | null;
     winner: Alignment | null;
@@ -100,6 +104,7 @@ export const useGameStore = defineStore('game', () => {
       if (typeof parsed.currentDrawIndex === 'number') {
         currentDrawIndex.value = parsed.currentDrawIndex;
       }
+      if (Array.isArray(parsed.demonBluffs)) demonBluffs.value = parsed.demonBluffs;
       if (Array.isArray(parsed.pendingNightDeaths)) {
         pendingNightDeaths.value = parsed.pendingNightDeaths;
       }
@@ -125,6 +130,7 @@ export const useGameStore = defineStore('game', () => {
         players: players.value,
         drawPool: drawPool.value,
         currentDrawIndex: currentDrawIndex.value,
+        demonBluffs: demonBluffs.value,
         pendingNightDeaths: pendingNightDeaths.value,
         executedTodayPlayerId: executedTodayPlayerId.value,
         winner: winner.value,
@@ -147,6 +153,7 @@ export const useGameStore = defineStore('game', () => {
     players.value = [];
     drawPool.value = [];
     currentDrawIndex.value = 0;
+    demonBluffs.value = [];
     pendingNightDeaths.value = [];
     executedTodayPlayerId.value = null;
     winner.value = null;
@@ -154,6 +161,7 @@ export const useGameStore = defineStore('game', () => {
     actionLog.value = [];
     history.value = [];
     lastSavedAt.value = null;
+    pendingAnnouncement.value = null;
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(STORAGE_KEY);
     }
@@ -169,6 +177,7 @@ export const useGameStore = defineStore('game', () => {
       players,
       drawPool,
       currentDrawIndex,
+      demonBluffs,
       pendingNightDeaths,
       executedTodayPlayerId,
       winner,
@@ -233,6 +242,14 @@ export const useGameStore = defineStore('game', () => {
       currentDrawIndex.value >= sortedPlayers.value.length
   );
 
+  const hasFortuneTellerWithoutRedHerring = computed<boolean>(() => {
+    const hasFT = players.value.some(
+      (p) => (p.perceivedRole ?? p.trueRole) === 'fortune_teller'
+    );
+    if (!hasFT) return false;
+    return !players.value.some((p) => hasToken(p, 'RED_HERRING'));
+  });
+
   // ==================== Snapshot & Undo ====================
   function saveSnapshot(): void {
     const snapshot: GameSnapshot = deepClone({
@@ -242,6 +259,7 @@ export const useGameStore = defineStore('game', () => {
       players: players.value,
       drawPool: drawPool.value,
       currentDrawIndex: currentDrawIndex.value,
+      demonBluffs: demonBluffs.value,
       pendingNightDeaths: pendingNightDeaths.value,
       executedTodayPlayerId: executedTodayPlayerId.value,
       winner: winner.value,
@@ -265,6 +283,7 @@ export const useGameStore = defineStore('game', () => {
     players.value = prev.players;
     drawPool.value = prev.drawPool;
     currentDrawIndex.value = prev.currentDrawIndex;
+    demonBluffs.value = prev.demonBluffs ?? [];
     pendingNightDeaths.value = prev.pendingNightDeaths;
     executedTodayPlayerId.value = prev.executedTodayPlayerId;
     winner.value = prev.winner;
@@ -273,8 +292,19 @@ export const useGameStore = defineStore('game', () => {
     return true;
   }
 
+  const PHASE_LABELS: Record<GamePhase, string> = {
+    SETUP: '準備',
+    DRAWING: '抽籤',
+    FIRST_NIGHT: '首夜',
+    DAY: '白天',
+    NIGHT: '夜晚',
+    GAME_OVER: '結束',
+  };
+
   function appendLog(message: string): void {
-    actionLog.value.push(`[D${dayCount.value} ${phase.value}] ${message}`);
+    actionLog.value.push(
+      `[第${dayCount.value}天 ${PHASE_LABELS[phase.value]}] ${message}`
+    );
   }
 
   // ==================== Internal Helpers ====================
@@ -494,7 +524,10 @@ export const useGameStore = defineStore('game', () => {
     reason = '夜間能力擊殺'
   ): void {
     const target = findPlayer(targetPlayerId);
-    if (!target) return;
+    if (!target || !target.apparentAlive) return;
+    if (pendingNightDeaths.value.some((d) => d.targetPlayerId === targetPlayerId)) {
+      return;
+    }
 
     saveSnapshot();
     pendingNightDeaths.value.push({
@@ -528,6 +561,7 @@ export const useGameStore = defineStore('game', () => {
     saveSnapshot();
 
     const finalAnnouncements: string[] = [];
+    const publicDeadNames: string[] = [];
     const queueSnapshot = [...pendingNightDeaths.value];
 
     for (const entry of queueSnapshot) {
@@ -581,6 +615,7 @@ export const useGameStore = defineStore('game', () => {
 
       // 執行真實死亡（或殭屍假死）
       applyDeathToPlayer(target, entry.reason, false);
+      publicDeadNames.push(target.name);
       finalAnnouncements.push(`💀 ${target.name}（${entry.reason}）`);
 
       // 檢查祖母孫子陪葬
@@ -590,14 +625,27 @@ export const useGameStore = defineStore('game', () => {
         );
         if (grandmother) {
           applyDeathToPlayer(grandmother, '祖母孫子遭惡魔殺害陪葬', false);
+          publicDeadNames.push(grandmother.name);
           finalAnnouncements.push(`💀 ${grandmother.name}（祖母陪葬）`);
         }
       }
     }
 
     pendingNightDeaths.value = [];
+    pendingAnnouncement.value = {
+      title: '☀️ 黎明公告',
+      publicLines:
+        publicDeadNames.length > 0
+          ? [`「天亮了，昨晚死亡的玩家是：${publicDeadNames.join('、')}。」`]
+          : ['「天亮了，昨晚是平安夜，沒有玩家死亡。」'],
+      storytellerDetails: finalAnnouncements,
+    };
     appendLog(`黎明結算完成：${finalAnnouncements.join('；')}`);
     return finalAnnouncements;
+  }
+
+  function dismissAnnouncement(): void {
+    pendingAnnouncement.value = null;
   }
 
   function advancePhase(): void {
@@ -614,6 +662,12 @@ export const useGameStore = defineStore('game', () => {
       if (pendingNightDeaths.value.length > 0) {
         // 結算尚未手動結算的夜間死亡
         resolveDawnDeaths();
+      } else if (!pendingAnnouncement.value) {
+        pendingAnnouncement.value = {
+          title: '☀️ 黎明公告',
+          publicLines: ['「天亮了，昨晚是平安夜，沒有玩家死亡。」'],
+          storytellerDetails: ['夜間死亡佇列為空，無死亡事件。'],
+        };
       }
       clearExpiredTokens('NEXT_DAWN');
       dayCount.value += 1;
@@ -650,6 +704,7 @@ export const useGameStore = defineStore('game', () => {
       }
 
       clearExpiredTokens('NEXT_DUSK');
+      pendingAnnouncement.value = null;
       phase.value = 'NIGHT';
       appendLog(`黃昏降臨（已清除 NEXT_DUSK 標記），進入第 ${dayCount.value} 夜`);
     }
@@ -713,12 +768,22 @@ export const useGameStore = defineStore('game', () => {
     // 魔鬼代言人保護檢查
     if (hasToken(target, 'DEVILS_ADVOCATE')) {
       appendLog(`${target.name} 被處決，但受「魔鬼代言人」保護而未死亡`);
+      pendingAnnouncement.value = {
+        title: '⚖️ 處決結果公告',
+        publicLines: [`「處決執行！但 ${target.name} 並沒有死亡。」`],
+        storytellerDetails: [`🛡️ ${target.name} 受「魔鬼代言人」保護而免死。`],
+      };
       return;
     }
 
     // 水手健康免死檢查
     if (target.trueRole === 'sailor' && isPlayerHealthy(target)) {
       appendLog(`${target.name}（水手）被處決，但因能力免死`);
+      pendingAnnouncement.value = {
+        title: '⚖️ 處決結果公告',
+        publicLines: [`「處決執行！但 ${target.name} 並沒有死亡。」`],
+        storytellerDetails: [`🛡️ ${target.name} 為健康「水手」，處決免死。`],
+      };
       return;
     }
 
@@ -729,10 +794,38 @@ export const useGameStore = defineStore('game', () => {
       winReason.value = `善良雙子 ${target.name} 被處決，邪惡陣營獲勝！`;
       phase.value = 'GAME_OVER';
       appendLog(winReason.value);
+      pendingAnnouncement.value = {
+        title: '🏆 遊戲結束公告',
+        publicLines: [
+          `「${target.name} 已被處決死亡。」`,
+          '「遊戲結束！邪惡陣營獲勝！」',
+        ],
+        storytellerDetails: [`善良雙子 ${target.name} 被處決，觸發邪惡陣營勝利。`],
+      };
       return;
     }
 
     applyDeathToPlayer(target, '白天處決', true);
+    if (winner.value) {
+      pendingAnnouncement.value = {
+        title: '🏆 遊戲結束公告',
+        publicLines: [
+          `「${target.name} 已被處決死亡。」`,
+          `「遊戲結束！${winner.value === 'GOOD' ? '善良陣營' : '邪惡陣營'}獲勝！」`,
+        ],
+        storytellerDetails: [winReason.value ?? '處決後觸發勝負條件。'],
+      };
+    } else {
+      pendingAnnouncement.value = {
+        title: '⚖️ 處決結果公告',
+        publicLines: [`「${target.name} 已被處決死亡。」`],
+        storytellerDetails: [
+          target.trueRole === 'zombuul' && !target.apparentAlive && target.isAlive
+            ? `🧟 ${target.name} 為「殭屍」，觸發首次假死！`
+            : `💀 ${target.name} 確認因處決死亡。`,
+        ],
+      };
+    }
   }
 
   function killPlayer(playerId: string, reason = '手動標記死亡'): void {
@@ -760,7 +853,7 @@ export const useGameStore = defineStore('game', () => {
 
     saveSnapshot();
     target.alignment = target.alignment === 'GOOD' ? 'EVIL' : 'GOOD';
-    appendLog(`${target.name} 陣營轉變為 ${target.alignment}`);
+    appendLog(`${target.name} 陣營轉變為${target.alignment === 'GOOD' ? '善良' : '邪惡'}`);
   }
 
   function changePlayerRole(
@@ -805,6 +898,51 @@ export const useGameStore = defineStore('game', () => {
       targetPlayerId,
       options
     );
+  }
+
+  function generateDemonBluffs(): RoleId[] {
+    const usedIds = new Set<RoleId>();
+    for (const p of players.value) {
+      if (p.trueRole) usedIds.add(p.trueRole);
+      if (p.perceivedRole) usedIds.add(p.perceivedRole);
+    }
+    const candidates = SCRIPT_MAP[activeScript.value].roles.filter(
+      (r) =>
+        r.defaultAlignment === 'GOOD' &&
+        r.id !== 'drunk' &&
+        r.id !== 'lunatic' &&
+        !usedIds.has(r.id)
+    );
+    return shuffleArray(candidates)
+      .slice(0, 3)
+      .map((r) => r.id);
+  }
+
+  function autoAssignRedHerring(): boolean {
+    const hasFT = players.value.some(
+      (p) => (p.perceivedRole ?? p.trueRole) === 'fortune_teller'
+    );
+    if (!hasFT) return false;
+    if (players.value.some((p) => hasToken(p, 'RED_HERRING'))) return true;
+
+    const goodCandidates = players.value.filter(
+      (p) =>
+        p.alignment === 'GOOD' &&
+        (p.perceivedRole ?? p.trueRole) !== 'fortune_teller'
+    );
+    const fallbackCandidates = players.value.filter((p) => p.alignment === 'GOOD');
+    const pool = goodCandidates.length > 0 ? goodCandidates : fallbackCandidates;
+    if (pool.length === 0) return false;
+
+    const chosen = shuffleArray(pool)[0]!;
+    chosen.tokens.push({
+      id: createId('tok'),
+      type: 'RED_HERRING',
+      sourcePlayerId: null,
+      expiresAt: 'PERMANENT',
+    });
+    appendLog(`已自動將占卜師紅鯡魚設為 ${chosen.name}`);
+    return true;
   }
 
   function shuffleArray<T>(list: T[]): T[] {
@@ -886,6 +1024,9 @@ export const useGameStore = defineStore('game', () => {
     if (cleaned.length < 7 || cleaned.length > 15) {
       throw new Error('標準血染鐘樓局人數限制為 7 至 15 人');
     }
+    if (new Set(cleaned).size !== cleaned.length) {
+      throw new Error('玩家名稱不可重複，請修改重複的名稱後再開始抽籤');
+    }
 
     saveSnapshot();
     players.value = cleaned.map((name, index) => ({
@@ -903,6 +1044,7 @@ export const useGameStore = defineStore('game', () => {
 
     drawPool.value = customSlots ? shuffleArray(customSlots) : buildRandomRoleBag(cleaned.length);
     currentDrawIndex.value = 0;
+    demonBluffs.value = [];
     pendingNightDeaths.value = [];
     phase.value = 'DRAWING';
     dayCount.value = 0;
@@ -942,8 +1084,10 @@ export const useGameStore = defineStore('game', () => {
     saveSnapshot();
     drawPool.value = [];
     currentDrawIndex.value = 0;
+    demonBluffs.value = generateDemonBluffs();
+    autoAssignRedHerring();
     phase.value = 'FIRST_NIGHT';
-    appendLog('說書人已接手魔典，進入首夜');
+    appendLog('說書人已接手魔典，進入首夜（已產生 3 個惡魔偽裝）');
   }
 
   return {
@@ -954,6 +1098,7 @@ export const useGameStore = defineStore('game', () => {
     players,
     drawPool,
     currentDrawIndex,
+    demonBluffs,
     pendingNightDeaths,
     executedTodayPlayerId,
     winner,
@@ -961,6 +1106,7 @@ export const useGameStore = defineStore('game', () => {
     actionLog,
     history,
     lastSavedAt,
+    pendingAnnouncement,
     // getters
     canUndo,
     currentScriptMeta,
@@ -971,6 +1117,7 @@ export const useGameStore = defineStore('game', () => {
     currentDrawer,
     currentDrawSlot,
     isDrawComplete,
+    hasFortuneTellerWithoutRedHerring,
     // actions
     saveSnapshot,
     undo,
@@ -983,9 +1130,11 @@ export const useGameStore = defineStore('game', () => {
     startRoleDraw,
     confirmCurrentDraw,
     finishDrawAndStartFirstNight,
+    autoAssignRedHerring,
     queueNightDeath,
     toggleNightDeathPrevented,
     resolveDawnDeaths,
+    dismissAnnouncement,
     advancePhase,
     applyToken,
     removeToken,

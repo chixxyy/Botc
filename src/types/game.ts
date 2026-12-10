@@ -179,6 +179,7 @@ export interface GameSnapshot {
   players: Player[];
   drawPool: DrawSlot[];
   currentDrawIndex: number;
+  demonBluffs: RoleId[];
   pendingNightDeaths: PendingNightDeath[];
   executedTodayPlayerId: string | null;
   winner: Alignment | null;
@@ -189,6 +190,14 @@ export interface GameSnapshot {
 
 export interface GameState extends Omit<GameSnapshot, 'timestamp'> {
   history: GameSnapshot[];
+}
+
+export interface StorytellerAnnouncement {
+  title: string;
+  /** 可直接對全體玩家唸出的公開台詞（不含角色秘密） */
+  publicLines: string[];
+  /** 僅供說書人參考的內部判定原因（切勿唸出） */
+  storytellerDetails: string[];
 }
 
 export interface InfoHelperResult {

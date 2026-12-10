@@ -2,7 +2,54 @@
 import { computed, ref } from 'vue';
 import { PLAYER_COUNT_SETUP, ROLE_MAP, SCRIPT_MAP } from './data/scripts';
 import { useGameStore } from './stores/gameStore';
-import type { RoleId, ScriptId, TokenExpiration, TokenType } from './types/game';
+import type {
+  GamePhase,
+  RoleId,
+  RoleTeam,
+  ScriptId,
+  TokenExpiration,
+  TokenType,
+} from './types/game';
+
+const PHASE_LABELS: Record<GamePhase, string> = {
+  SETUP: '準備名單',
+  DRAWING: '依序抽籤',
+  FIRST_NIGHT: '首夜',
+  DAY: '白天',
+  NIGHT: '夜晚',
+  GAME_OVER: '遊戲結束',
+};
+
+const TEAM_LABELS: Record<RoleTeam, string> = {
+  Townsfolk: '鎮民',
+  Outsider: '外來者',
+  Minion: '爪牙',
+  Demon: '惡魔',
+};
+
+const TOKEN_LABELS: Record<TokenType, string> = {
+  POISONED: '中毒',
+  DRUNK: '醉酒',
+  PROTECTED: '受保護',
+  MADNESS: '瘋狂',
+  RED_HERRING: '紅鯡魚',
+  EVIL_TWIN: '雙子',
+  BUTLER_MASTER: '管家主人',
+  VIRGIN_USED: '處女已觸發',
+  SLAYER_USED: '獵手已開槍',
+  GRANDCHILD: '祖母孫子',
+  DEVILS_ADVOCATE: '魔鬼代言人',
+  PUKKA_POISONED: '普卡中毒',
+  FOOL_USED: '弄臣已免死',
+  MINSTREL_DRUNK: '詩人醉酒',
+  ZOMBUUL_FAKE_DEAD: '殭屍假死',
+};
+
+const EXPIRATION_LABELS: Record<TokenExpiration, string> = {
+  NEXT_DUSK: '至黃昏',
+  NEXT_DAWN: '至黎明',
+  PERMANENT: '永久',
+};
 
 const store = useGameStore();
 
@@ -21,6 +68,24 @@ const isRoleRevealed = ref<boolean>(false);
 const currentSetupDistribution = computed(
   () => PLAYER_COUNT_SETUP[draftNames.value.length] ?? null
 );
+
+const duplicateNameSet = computed(() => {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < draftNames.value.length; i++) {
+    const name = draftNames.value[i]!.trim() || `玩家 ${i + 1}`;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const dupes = new Set<string>();
+  for (const [name, count] of counts.entries()) {
+    if (count > 1) dupes.add(name);
+  }
+  return dupes;
+});
+
+function isDuplicateName(idx: number): boolean {
+  const name = draftNames.value[idx]!.trim() || `玩家 ${idx + 1}`;
+  return duplicateNameSet.value.has(name);
+}
 
 const drawnRoleDef = computed(() => {
   const slot = store.currentDrawSlot;
@@ -190,8 +255,8 @@ function teamBadgeClass(roleId: RoleId | null): string {
           </h1>
           <p class="text-xs sm:text-sm text-slate-400 mt-0.5 leading-relaxed">
             劇本：<span class="font-semibold text-indigo-300">{{ store.currentScriptMeta.name }}</span>
-            · <span class="font-semibold text-slate-200">{{ store.phase }}</span>
-            · Day {{ store.dayCount }}
+            · <span class="font-semibold text-slate-200">{{ PHASE_LABELS[store.phase] }}</span>
+            · {{ store.dayCount === 0 ? '首夜前' : `第 ${store.dayCount} 天` }}
             · 存活 <span class="font-semibold text-emerald-400">{{ store.alivePlayers.length }}</span>/{{ store.players.length }}
             <span v-if="formattedLastSaved" class="text-emerald-400/90 ml-1">
               · 已存檔 {{ formattedLastSaved }}
@@ -316,7 +381,8 @@ function teamBadgeClass(roleId: RoleId | null): string {
           <div
             v-for="(_, idx) in draftNames"
             :key="idx"
-            class="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2"
+            class="flex items-center gap-2 rounded-lg border bg-slate-950/70 px-3 py-2"
+            :class="isDuplicateName(idx) ? 'border-rose-500 ring-1 ring-rose-500/40' : 'border-slate-800'"
           >
             <span class="text-xs font-mono text-slate-500 w-6">#{{ idx + 1 }}</span>
             <input
@@ -336,11 +402,15 @@ function teamBadgeClass(roleId: RoleId | null): string {
           </div>
         </div>
 
-        <p v-if="setupError" class="text-sm text-rose-400">{{ setupError }}</p>
+        <p v-if="duplicateNameSet.size > 0" class="text-sm text-rose-400">
+          ⚠️ 偵測到重複的玩家名稱（{{ [...duplicateNameSet].join('、') }}），請修改後再開始抽籤。
+        </p>
+        <p v-else-if="setupError" class="text-sm text-rose-400">{{ setupError }}</p>
 
         <div class="flex justify-end">
           <button
-            class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-semibold transition cursor-pointer"
+            class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-sm font-semibold transition cursor-pointer"
+            :disabled="duplicateNameSet.size > 0"
             @click="handleStartDraw"
           >
             開始依序抽籤（{{ draftNames.length }} 人）
@@ -381,12 +451,11 @@ function teamBadgeClass(roleId: RoleId | null): string {
               class="inline-block text-xs px-2.5 py-0.5 rounded-full font-semibold"
               :class="teamBadgeClass(drawnRoleDef.id)"
             >
-              {{ drawnRoleDef.team }} · {{ drawnRoleDef.defaultAlignment === 'GOOD' ? '善良陣營' : '邪惡陣營' }}
+              {{ TEAM_LABELS[drawnRoleDef.team] }} · {{ drawnRoleDef.defaultAlignment === 'GOOD' ? '善良陣營' : '邪惡陣營' }}
             </span>
             <div class="text-3xl font-extrabold text-slate-100">
               {{ drawnRoleDef.name }}
             </div>
-            <div class="text-xs text-slate-400">{{ drawnRoleDef.englishName }}</div>
             <p class="text-sm text-slate-300 pt-2 leading-relaxed">
               {{ drawnRoleDef.ability }}
             </p>
@@ -512,7 +581,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
                   title="點擊移除標記"
                   @click.stop="store.removeToken(player.id, tok.id)"
                 >
-                  {{ tok.type }} ({{ tok.expiresAt }}) ×
+                  {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）×
                 </button>
               </div>
 
@@ -550,10 +619,15 @@ function teamBadgeClass(roleId: RoleId | null): string {
                 </button>
                 <button
                   v-if="player.apparentAlive"
-                  class="text-xs px-2 py-1 rounded bg-purple-900/70 hover:bg-purple-800 text-purple-100 cursor-pointer"
+                  class="text-xs px-2 py-1 rounded bg-purple-900/70 hover:bg-purple-800 disabled:opacity-40 text-purple-100 cursor-pointer"
+                  :disabled="store.pendingNightDeaths.some((d) => d.targetPlayerId === player.id)"
                   @click.stop="store.queueNightDeath(player.id, null, null, '惡魔夜間攻擊')"
                 >
-                  加入夜死佇列
+                  {{
+                    store.pendingNightDeaths.some((d) => d.targetPlayerId === player.id)
+                      ? '已在夜死佇列'
+                      : '加入夜死佇列'
+                  }}
                 </button>
                 <button
                   v-if="player.apparentAlive"
@@ -625,7 +699,7 @@ function teamBadgeClass(roleId: RoleId | null): string {
             :class="mobileTab === 'info' ? 'block' : 'hidden lg:block'"
           >
             <h2 class="text-sm font-semibold uppercase tracking-wider text-indigo-300">
-              InfoHelper 防呆資訊計算器
+              防呆資訊計算器
             </h2>
 
             <div v-if="!selectedPlayer" class="text-sm text-slate-400">
@@ -633,6 +707,19 @@ function teamBadgeClass(roleId: RoleId | null): string {
             </div>
 
             <div v-else class="space-y-3">
+              <div
+                v-if="store.hasFortuneTellerWithoutRedHerring"
+                class="flex items-center justify-between gap-2 rounded-lg border border-amber-600/60 bg-amber-950/50 p-2.5 text-xs text-amber-200"
+              >
+                <span>⚠️ 場上有占卜師但尚未設定紅鯡魚</span>
+                <button
+                  class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold shrink-0 cursor-pointer"
+                  @click="store.autoAssignRedHerring()"
+                >
+                  一鍵隨機指定
+                </button>
+              </div>
+
               <div
                 v-if="(selectedPlayer.perceivedRole ?? selectedPlayer.trueRole) === 'fortune_teller'"
                 class="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-slate-950/70 border border-slate-800"
@@ -696,6 +783,30 @@ function teamBadgeClass(roleId: RoleId | null): string {
                   </p>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Demon Bluffs (First Night / Storyteller Reference) -->
+          <div
+            v-if="store.demonBluffs.length > 0"
+            class="rounded-xl border border-rose-800/50 bg-slate-900/80 p-4 space-y-2"
+            :class="mobileTab === 'night' ? 'block' : 'hidden lg:block'"
+          >
+            <h2 class="text-sm font-semibold uppercase tracking-wider text-rose-300">
+              😈 惡魔偽裝身份（3 個未在場善良角色）
+            </h2>
+            <p class="text-xs text-slate-400">
+              首夜請向惡魔展示以下三個不在場角色作為偽裝（已自動避開酒鬼假身份）：
+            </p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <span
+                v-for="bluffId in store.demonBluffs"
+                :key="bluffId"
+                class="text-xs px-2.5 py-1 rounded-lg font-semibold"
+                :class="teamBadgeClass(bluffId)"
+              >
+                {{ roleLabel(bluffId) }}
+              </span>
             </div>
           </div>
 
@@ -784,6 +895,63 @@ function teamBadgeClass(roleId: RoleId | null): string {
         </button>
       </div>
     </nav>
+
+    <!-- Storyteller Announcement Modal (Auto-Popup) -->
+    <div
+      v-if="store.pendingAnnouncement"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4"
+    >
+      <div
+        class="w-full max-w-md rounded-2xl border border-amber-500/70 bg-slate-900 p-5 sm:p-6 space-y-4 shadow-2xl"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-lg font-extrabold text-amber-300">
+            {{ store.pendingAnnouncement.title }}
+          </h3>
+          <span class="text-xs px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-700/60">
+            需向全體宣讀
+          </span>
+        </div>
+
+        <!-- Public Script -->
+        <div class="rounded-xl border border-amber-600/50 bg-amber-950/40 p-4 space-y-2">
+          <div class="text-xs font-semibold uppercase tracking-wider text-amber-400">
+            📢 請照以下台詞唸給玩家聽：
+          </div>
+          <p
+            v-for="(line, idx) in store.pendingAnnouncement.publicLines"
+            :key="idx"
+            class="text-base sm:text-lg font-bold text-amber-100 leading-relaxed"
+          >
+            {{ line }}
+          </p>
+        </div>
+
+        <!-- Storyteller Private Details -->
+        <div
+          v-if="store.pendingAnnouncement.storytellerDetails.length > 0"
+          class="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5 space-y-1.5"
+        >
+          <div class="text-xs font-semibold text-slate-400">
+            🔒 說書人內部判定（請勿唸出）：
+          </div>
+          <p
+            v-for="(detail, idx) in store.pendingAnnouncement.storytellerDetails"
+            :key="idx"
+            class="text-xs text-slate-300 leading-relaxed"
+          >
+            • {{ detail }}
+          </p>
+        </div>
+
+        <button
+          class="w-full min-h-[46px] rounded-xl bg-amber-600 hover:bg-amber-500 text-sm sm:text-base font-bold text-white transition cursor-pointer"
+          @click="store.dismissAnnouncement()"
+        >
+          我已宣讀，關閉公告
+        </button>
+      </div>
+    </div>
 
     <!-- Two-Step Confirmation Modal -->
     <div
