@@ -148,6 +148,22 @@ export function calculateRoleInfo(
 
   const sortedPlayers = [...state.players].sort((a, b) => a.seatIndex - b.seatIndex);
   const others = sortedPlayers.filter((p) => p.id !== target.id);
+  const misregistrationWarnings: string[] = [];
+  const spyInPlay = others.find((p) => p.trueRole === 'spy');
+  const recluseInPlay = others.find((p) => p.trueRole === 'recluse');
+
+  if (roleDef.defaultAlignment === 'GOOD') {
+    if (spyInPlay) {
+      misregistrationWarnings.push(
+        `🕵️ 場上有間諜（${formatPlayerLabel(spyInPlay)}，${spyInPlay.apparentAlive ? '存活' : '已死亡'}）：間諜可合法被視為善良陣營、鎮民或外來者，並可列入對應選項。`
+      );
+    }
+    if (recluseInPlay) {
+      misregistrationWarnings.push(
+        `🎭 場上有陌客（${formatPlayerLabel(recluseInPlay)}，${recluseInPlay.apparentAlive ? '存活' : '已死亡'}）：陌客可合法被視為邪惡陣營、爪牙或惡魔。`
+      );
+    }
+  }
 
   switch (effectiveRoleId) {
     case 'washerwoman': {
@@ -161,6 +177,7 @@ export function calculateRoleInfo(
 
       const details = townsfolk.map((p) => `真實鎮民：${formatPlayerLabel(p)}`);
       if (spy) {
+        details.push(`間諜可合法視為鎮民：${formatPlayerLabel(spy)}`);
         storytellerNotes.push(
           `場上有間諜（${formatPlayerLabel(spy)}），可將其視為任意鎮民列入兩名指向對象。`
         );
@@ -174,12 +191,15 @@ export function calculateRoleInfo(
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
         summary:
           townsfolk.length > 0
-            ? `場上共有 ${townsfolk.length} 名其他鎮民可供選擇。`
-            : '場上無其他鎮民（極端配置，僅能指向間諜或干擾項）。',
+            ? `場上共有 ${townsfolk.length} 名其他鎮民可供選擇${spy ? '（含間諜可合法視為鎮民）' : ''}。`
+            : spy
+              ? '場上無其他真實鎮民，但有間諜可合法視為鎮民。'
+              : '場上無其他鎮民（極端配置，僅能指向間諜或干擾項）。',
         details,
         storytellerNotes,
       };
@@ -193,6 +213,7 @@ export function calculateRoleInfo(
       const details = outsiders.map((p) => `真實外來者：${formatPlayerLabel(p)}`);
 
       if (spy) {
+        details.push(`間諜可合法視為外來者：${formatPlayerLabel(spy)}`);
         storytellerNotes.push(
           `場上有間諜（${formatPlayerLabel(spy)}），可將其視為任意外來者。`
         );
@@ -201,15 +222,18 @@ export function calculateRoleInfo(
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
         summary:
           outsiders.length > 0
-            ? `場上有 ${outsiders.length} 名外來者，可從中擇一搭配另名玩家提示。`
-            : '場上沒有外來者，請對圖書管理員比出「0」。',
+            ? `場上有 ${outsiders.length} 名外來者${spy ? '（含間諜可合法視為外來者）' : ''}，可從中擇一搭配另名玩家提示。`
+            : spy
+              ? '場上無真實外來者，但有間諜：可合法比出「0」，或將間諜視為外來者指向兩名玩家。'
+              : '場上沒有外來者，請對圖書管理員比出「0」。',
         details,
         storytellerNotes,
-        suggestedValue: outsiders.length === 0 ? 0 : undefined,
+        suggestedValue: outsiders.length === 0 && !spy ? 0 : undefined,
       };
     }
 
@@ -224,6 +248,7 @@ export function calculateRoleInfo(
 
       const details = minions.map((p) => `真實爪牙：${formatPlayerLabel(p)}`);
       if (recluse) {
+        details.push(`陌客可合法視為爪牙：${formatPlayerLabel(recluse)}`);
         storytellerNotes.push(
           `場上有陌客（${formatPlayerLabel(recluse)}），可將其視為任意爪牙列入提示。`
         );
@@ -237,12 +262,15 @@ export function calculateRoleInfo(
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
         summary:
           minions.length > 0
-            ? `場上共有 ${minions.length} 名爪牙可供選擇。`
-            : '場上無爪牙（若無陌客則無合法爪牙可指）。',
+            ? `場上共有 ${minions.length} 名爪牙可供選擇${recluse ? '（含陌客可合法視為爪牙）' : ''}。`
+            : recluse
+              ? '場上無真實爪牙，但有陌客可合法視為爪牙。'
+              : '場上無爪牙（若無陌客則無合法爪牙可指）。',
         details,
         storytellerNotes,
       };
@@ -254,6 +282,7 @@ export function calculateRoleInfo(
         return {
           isHealthy: true,
           isMad: mad,
+          misregistrationWarnings,
           roleId: effectiveRoleId,
           roleName,
           summary: '玩家人數不足 2 人，無法計算相鄰邪惡對數。',
@@ -289,12 +318,46 @@ export function calculateRoleInfo(
         }
       }
 
+      const countPairsWithOverrides = (recluseEvil: boolean, spyGood: boolean): number => {
+        let count = 0;
+        for (let i = 0; i < n; i++) {
+          const a = sortedPlayers[i]!;
+          const b = sortedPlayers[(i + 1) % n]!;
+          const aEvil =
+            a.trueRole === 'recluse'
+              ? recluseEvil
+              : a.trueRole === 'spy'
+                ? !spyGood
+                : a.alignment === 'EVIL';
+          const bEvil =
+            b.trueRole === 'recluse'
+              ? recluseEvil
+              : b.trueRole === 'spy'
+                ? !spyGood
+                : b.alignment === 'EVIL';
+          if (aEvil && bEvil) count++;
+        }
+        return count;
+      };
+
+      const candidateCounts = [
+        countPairsWithOverrides(false, false),
+        countPairsWithOverrides(true, false),
+        countPairsWithOverrides(false, true),
+        countPairsWithOverrides(true, true),
+      ];
+      const minPairs = Math.min(...candidateCounts);
+      const maxPairs = Math.max(...candidateCounts);
+      const rangeText =
+        minPairs !== maxPairs ? `（合法數值區間：${minPairs} ～ ${maxPairs} 對）` : '';
+
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
-        summary: `依目前陣營計算，場上共有 ${basePairs} 對相鄰邪惡玩家。`,
+        summary: `依目前陣營計算，場上共有 ${basePairs} 對相鄰邪惡玩家${rangeText}。`,
         details: pairDetails.length > 0 ? pairDetails : ['無相鄰的邪惡玩家。'],
         storytellerNotes,
         suggestedValue: basePairs,
@@ -350,12 +413,20 @@ export function calculateRoleInfo(
         }
       }
 
+      const recluseNeighbors = neighbors.filter((p) => p.trueRole === 'recluse').length;
+      const spyNeighbors = neighbors.filter((p) => p.trueRole === 'spy').length;
+      const minEvil = Math.max(0, evilCount - spyNeighbors);
+      const maxEvil = Math.min(neighbors.length, evilCount + recluseNeighbors);
+      const empathRangeText =
+        minEvil !== maxEvil ? `（合法數值區間：${minEvil} ～ ${maxEvil}）` : '';
+
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
-        summary: `相鄰存活玩家中，邪惡陣營數量為 ${evilCount}。`,
+        summary: `相鄰存活玩家中，邪惡陣營數量為 ${evilCount}${empathRangeText}。`,
         details,
         storytellerNotes,
         suggestedValue: evilCount,
@@ -408,14 +479,19 @@ export function calculateRoleInfo(
         );
       }
 
+      const hasRecluseTarget = chosen.some((p) => p.trueRole === 'recluse');
+
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
         summary: detected
           ? '結果：是（點頭）— 目標含惡魔或紅鯡魚。'
-          : '結果：否（搖頭）。',
+          : hasRecluseTarget
+            ? '結果：否（搖頭），或因目標含陌客可合法給「是（點頭）」。'
+            : '結果：否（搖頭）。',
         details,
         storytellerNotes,
         suggestedValue: detected,
@@ -468,6 +544,7 @@ export function calculateRoleInfo(
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
         summary: `請向送葬者展示今日被處決者的真實角色：「${executedRoleName}」。`,
@@ -527,12 +604,24 @@ export function calculateRoleInfo(
       const deadEvil = sortedPlayers.filter(
         (p) => !p.apparentAlive && p.alignment === 'EVIL'
       );
+      const deadRecluseCount = sortedPlayers.filter(
+        (p) => !p.apparentAlive && p.trueRole === 'recluse'
+      ).length;
+      const deadSpyCount = sortedPlayers.filter(
+        (p) => !p.apparentAlive && p.trueRole === 'spy'
+      ).length;
+      const minOracle = Math.max(0, deadEvil.length - deadSpyCount);
+      const maxOracle = deadEvil.length + deadRecluseCount;
+      const oracleRange =
+        minOracle !== maxOracle ? `（合法數值區間：${minOracle} ～ ${maxOracle}）` : '';
+
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
-        summary: `目前死亡玩家中，邪惡陣營共有 ${deadEvil.length} 人。`,
+        summary: `目前死亡玩家中，邪惡陣營共有 ${deadEvil.length} 人${oracleRange}。`,
         details: deadEvil.map((p) => `已死亡邪惡：${formatPlayerLabel(p)}`),
         storytellerNotes,
         suggestedValue: deadEvil.length,
@@ -543,6 +632,7 @@ export function calculateRoleInfo(
       return {
         isHealthy: true,
         isMad: mad,
+        misregistrationWarnings,
         roleId: effectiveRoleId,
         roleName,
         summary: `${roleName}（${roleDef.script}）：請參考說書人指引進行操作。`,

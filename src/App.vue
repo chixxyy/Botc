@@ -777,38 +777,51 @@ function getNightInfoVisualChips(actor: Player): InfoVisualChip[] {
 
   if (effectiveId === 'washerwoman') {
     return store.sortedPlayers
-      .filter((p) => p.id !== actor.id && p.trueRole && ROLE_MAP[p.trueRole].team === 'Townsfolk')
+      .filter(
+        (p) =>
+          p.id !== actor.id &&
+          p.trueRole &&
+          (ROLE_MAP[p.trueRole].team === 'Townsfolk' || p.trueRole === 'spy')
+      )
       .map((p) => ({
         icon: roleIcon(p.trueRole),
-        label: roleLabel(p.trueRole),
+        label: p.trueRole === 'spy' ? '間諜（可偽裝為鎮民）' : roleLabel(p.trueRole),
         playerLabel: `#${p.seatIndex + 1} ${p.name}`,
-        tone: 'sky' as const,
+        tone: (p.trueRole === 'spy' ? 'amber' : 'sky') as 'amber' | 'sky',
       }));
   }
 
   if (effectiveId === 'librarian') {
     const outsiders = store.sortedPlayers.filter(
-      (p) => p.id !== actor.id && p.trueRole && ROLE_MAP[p.trueRole].team === 'Outsider'
+      (p) =>
+        p.id !== actor.id &&
+        p.trueRole &&
+        (ROLE_MAP[p.trueRole].team === 'Outsider' || p.trueRole === 'spy')
     );
     if (outsiders.length === 0) {
       return [{ icon: '0️⃣', label: '0 外來者', playerLabel: '場上無其他外來者', tone: 'slate' }];
     }
     return outsiders.map((p) => ({
       icon: roleIcon(p.trueRole),
-      label: roleLabel(p.trueRole),
+      label: p.trueRole === 'spy' ? '間諜（可偽裝為外來者）' : roleLabel(p.trueRole),
       playerLabel: `#${p.seatIndex + 1} ${p.name}`,
-      tone: 'teal' as const,
+      tone: (p.trueRole === 'spy' ? 'amber' : 'teal') as 'amber' | 'teal',
     }));
   }
 
   if (effectiveId === 'investigator') {
     return store.sortedPlayers
-      .filter((p) => p.id !== actor.id && p.trueRole && ROLE_MAP[p.trueRole].team === 'Minion')
+      .filter(
+        (p) =>
+          p.id !== actor.id &&
+          p.trueRole &&
+          (ROLE_MAP[p.trueRole].team === 'Minion' || p.trueRole === 'recluse')
+      )
       .map((p) => ({
         icon: roleIcon(p.trueRole),
-        label: roleLabel(p.trueRole),
+        label: p.trueRole === 'recluse' ? '陌客（可偽裝為爪牙）' : roleLabel(p.trueRole),
         playerLabel: `#${p.seatIndex + 1} ${p.name}`,
-        tone: 'amber' as const,
+        tone: (p.trueRole === 'recluse' ? 'rose' : 'amber') as 'rose' | 'amber',
       }));
   }
 
@@ -2152,6 +2165,23 @@ function tokenBadgeClass(type: TokenType): string {
                   <p class="mt-1 text-slate-200">{{ selectedPlayerInfo.summary }}</p>
                 </div>
 
+                <!-- Misregistration Warnings (Spy / Recluse) -->
+                <div
+                  v-if="selectedPlayerInfo.misregistrationWarnings && selectedPlayerInfo.misregistrationWarnings.length > 0"
+                  class="mt-2 rounded-lg border border-purple-500/70 bg-purple-950/50 p-2.5 text-xs text-purple-100 space-y-1"
+                >
+                  <div class="font-bold text-amber-300">
+                    ✨ 認知偏差干擾提醒（Spy / Recluse）：
+                  </div>
+                  <p
+                    v-for="(mw, mIdx) in selectedPlayerInfo.misregistrationWarnings"
+                    :key="mIdx"
+                    class="leading-relaxed"
+                  >
+                    {{ mw }}
+                  </p>
+                </div>
+
                 <ul
                   v-if="selectedPlayerInfo.details.length > 0"
                   class="mt-2 space-y-1 text-xs text-slate-300 list-disc list-inside"
@@ -2805,6 +2835,31 @@ function tokenBadgeClass(type: TokenType): string {
                   {{ store.getPlayerInfo(p.id).summary }}
                 </div>
                 <div
+                  v-if="store.getPlayerInfo(p.id).misregistrationWarnings?.length"
+                  class="rounded-lg border border-purple-500/70 bg-purple-950/55 px-2.5 py-2 text-xs text-purple-100 space-y-1"
+                >
+                  <div class="font-bold text-amber-300">
+                    ✨ 認知偏差干擾提醒（Spy / Recluse）：
+                  </div>
+                  <div
+                    v-for="(mw, mIdx) in store.getPlayerInfo(p.id).misregistrationWarnings"
+                    :key="mIdx"
+                  >
+                    {{ mw }}
+                  </div>
+                </div>
+                <div
+                  v-if="store.getPlayerInfo(p.id).storytellerNotes.length > 0"
+                  class="rounded-lg border border-amber-700/50 bg-amber-950/35 px-2.5 py-1.5 text-[11px] text-amber-200 space-y-0.5"
+                >
+                  <div
+                    v-for="(note, nIdx) in store.getPlayerInfo(p.id).storytellerNotes"
+                    :key="nIdx"
+                  >
+                    • {{ note }}
+                  </div>
+                </div>
+                <div
                   v-if="getNightInfoVisualChips(p).length > 0"
                   class="flex flex-wrap gap-1.5 pt-0.5"
                 >
@@ -3008,9 +3063,28 @@ function tokenBadgeClass(type: TokenType): string {
             <!-- Fortune Teller Result -->
             <div
               v-if="nightFortuneTellerResult"
-              class="rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-2 text-xs text-sky-200"
+              class="rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-2 text-xs text-sky-200 space-y-1.5"
             >
-              🔮 <span class="font-semibold">占卜結果：</span>{{ nightFortuneTellerResult.summary }}
+              <div>
+                🔮 <span class="font-semibold">占卜結果：</span>{{ nightFortuneTellerResult.summary }}
+              </div>
+              <div
+                v-if="nightFortuneTellerResult.misregistrationWarnings?.length"
+                class="rounded border border-purple-500/70 bg-purple-950/55 px-2 py-1.5 text-purple-100 space-y-0.5"
+              >
+                <div class="font-bold text-amber-300">✨ 認知偏差干擾提醒：</div>
+                <div v-for="(mw, mIdx) in nightFortuneTellerResult.misregistrationWarnings" :key="mIdx">
+                  {{ mw }}
+                </div>
+              </div>
+              <div
+                v-if="nightFortuneTellerResult.storytellerNotes.length > 0"
+                class="text-[11px] text-amber-200"
+              >
+                <div v-for="(note, nIdx) in nightFortuneTellerResult.storytellerNotes" :key="nIdx">
+                  • {{ note }}
+                </div>
+              </div>
             </div>
 
             <!-- Candidate Grid -->

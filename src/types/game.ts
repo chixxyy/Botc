@@ -220,6 +220,7 @@ export interface InfoHelperResult {
   isHealthy: boolean;
   isMad: boolean;
   warning?: string;
+  misregistrationWarnings?: string[];
   roleId: RoleId | null;
   roleName: string;
   summary: string;
