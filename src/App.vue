@@ -322,6 +322,15 @@ const votingNominatorId = ref<string>('');
 const votingNomineeId = ref<string>('');
 const votingVoterIds = ref<string[]>([]);
 const virginNotice = ref<string>('');
+const onTheBlockPlayerId = ref<string | null>(null);
+const onTheBlockVotes = ref<number>(0);
+const isTieOnBlock = ref<boolean>(false);
+const nominatedByTodayIds = ref<string[]>([]);
+const nominatedTargetTodayIds = ref<string[]>([]);
+
+const onTheBlockPlayer = computed(
+  () => store.players.find((p) => p.id === onTheBlockPlayerId.value) ?? null
+);
 
 const nightInfoRecordPlayerIds = ref<string[]>([]);
 const nightInfoRecordNote = ref<string>('');
@@ -400,9 +409,6 @@ function selectVotingNominator(playerId: string): void {
 function selectVotingNominee(playerId: string): void {
   votingNomineeId.value = playerId;
   checkVirginOnNomination();
-  if (isVotingModalOpen.value && votingNomineeId.value && isVoteMajority.value) {
-    handleExecuteFromVoting();
-  }
 }
 
 function openVotingModal(preselectNomineeId?: string): void {
@@ -423,9 +429,6 @@ function toggleVoter(playerId: string): void {
     votingVoterIds.value.splice(idx, 1);
   } else {
     votingVoterIds.value.push(playerId);
-    if (votingNomineeId.value && isVoteMajority.value) {
-      handleExecuteFromVoting();
-    }
   }
 }
 
@@ -438,15 +441,72 @@ function consumeDeadVoterGhostVotes(): void {
   }
 }
 
-function handleExecuteFromVoting(): void {
-  if (!votingNomineeId.value || !isVoteMajority.value) return;
+function recordTodayNominationUsage(): void {
+  if (
+    votingNominatorId.value &&
+    !nominatedByTodayIds.value.includes(votingNominatorId.value)
+  ) {
+    nominatedByTodayIds.value.push(votingNominatorId.value);
+  }
+  if (
+    votingNomineeId.value &&
+    !nominatedTargetTodayIds.value.includes(votingNomineeId.value)
+  ) {
+    nominatedTargetTodayIds.value.push(votingNomineeId.value);
+  }
+}
+
+function finishCurrentNominationRound(): void {
+  if (!votingNomineeId.value) return;
+  recordTodayNominationUsage();
   consumeDeadVoterGhostVotes();
-  const targetId = votingNomineeId.value;
+  const count = votingVoterIds.value.length;
+  if (count >= majorityThreshold.value) {
+    if (!onTheBlockPlayerId.value && !isTieOnBlock.value) {
+      onTheBlockPlayerId.value = votingNomineeId.value;
+      onTheBlockVotes.value = count;
+      isTieOnBlock.value = false;
+    } else if (count > onTheBlockVotes.value) {
+      onTheBlockPlayerId.value = votingNomineeId.value;
+      onTheBlockVotes.value = count;
+      isTieOnBlock.value = false;
+    } else if (count === onTheBlockVotes.value) {
+      onTheBlockPlayerId.value = null;
+      isTieOnBlock.value = true;
+    }
+  }
+  votingNominatorId.value = '';
+  votingNomineeId.value = '';
+  votingVoterIds.value = [];
+  virginNotice.value = '';
+}
+
+const effectiveExecutionTargetId = computed<string | null>(() => {
+  const count = votingVoterIds.value.length;
+  if (votingNomineeId.value && count >= majorityThreshold.value) {
+    if (count > onTheBlockVotes.value) return votingNomineeId.value;
+    if (count === onTheBlockVotes.value && onTheBlockVotes.value > 0) return null;
+  }
+  return onTheBlockPlayerId.value;
+});
+
+function handleExecuteFromVoting(): void {
+  recordTodayNominationUsage();
+  const count = votingVoterIds.value.length;
+  if (votingNomineeId.value && count > 0) {
+    consumeDeadVoterGhostVotes();
+  }
+  const targetId = effectiveExecutionTargetId.value;
+  if (!targetId) return;
+
   isVotingModalOpen.value = false;
   votingNominatorId.value = '';
   votingNomineeId.value = '';
   votingVoterIds.value = [];
   virginNotice.value = '';
+  onTheBlockPlayerId.value = null;
+  onTheBlockVotes.value = 0;
+  isTieOnBlock.value = false;
   store.executePlayer(targetId);
 }
 
@@ -488,8 +548,14 @@ watch(
     if (nextPhase === 'DAY') {
       daySubStage.value = 'PRIVATE_CHAT';
       isVotingModalOpen.value = false;
+      votingNominatorId.value = '';
       votingNomineeId.value = '';
       votingVoterIds.value = [];
+      onTheBlockPlayerId.value = null;
+      onTheBlockVotes.value = 0;
+      isTieOnBlock.value = false;
+      nominatedByTodayIds.value = [];
+      nominatedTargetTodayIds.value = [];
     }
   }
 );
@@ -3206,6 +3272,28 @@ function tokenBadgeClass(type: TokenType): string {
         </div>
 
         <div class="p-4 sm:p-5 space-y-4 overflow-y-auto">
+          <!-- On The Block Status Banner -->
+          <div
+            class="rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+            :class="
+              onTheBlockPlayer
+                ? 'border-amber-500/70 bg-amber-950/40 text-amber-100'
+                : isTieOnBlock
+                  ? 'border-purple-500/70 bg-purple-950/40 text-purple-200'
+                  : 'border-slate-800 bg-slate-950/70 text-slate-400'
+            "
+          >
+            <span v-if="onTheBlockPlayer" class="font-bold">
+              📌 目前最高票待處決：{{ roleIcon(displayRoleId(onTheBlockPlayer)) }} #{{ onTheBlockPlayer.seatIndex + 1 }} {{ onTheBlockPlayer.name }}（{{ onTheBlockVotes }} 票）
+            </span>
+            <span v-else-if="isTieOnBlock" class="font-bold">
+              ⚖️ 目前最高票平票（{{ onTheBlockVotes }} 票），暫無待處決者
+            </span>
+            <span v-else>
+              📌 目前待處決：尚無人過半（過半僅標記為待處決，不會直接死亡）
+            </span>
+          </div>
+
           <!-- 1. Nominator & 2. Nominee Dropdowns -->
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="space-y-1.5">
@@ -3222,9 +3310,9 @@ function tokenBadgeClass(type: TokenType): string {
                   v-for="p in store.sortedPlayers"
                   :key="`nom-${p.id}`"
                   :value="p.id"
-                  :disabled="!p.apparentAlive"
+                  :disabled="!p.apparentAlive || nominatedByTodayIds.includes(p.id)"
                 >
-                  {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : '' }}
+                  {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : nominatedByTodayIds.includes(p.id) ? '【今日已提名】' : '' }}
                 </option>
               </select>
             </div>
@@ -3243,8 +3331,9 @@ function tokenBadgeClass(type: TokenType): string {
                   v-for="p in store.sortedPlayers"
                   :key="`target-${p.id}`"
                   :value="p.id"
+                  :disabled="nominatedTargetTodayIds.includes(p.id)"
                 >
-                  {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : '' }}
+                  {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : '' }}{{ nominatedTargetTodayIds.includes(p.id) ? '【今日已被提名】' : '' }}
                 </option>
               </select>
             </div>
@@ -3260,7 +3349,7 @@ function tokenBadgeClass(type: TokenType): string {
           <!-- 3. Voters Grid -->
           <div class="space-y-2 pt-2 border-t border-slate-800">
             <div class="text-xs font-semibold text-slate-300">
-              3. 點選上票（舉手）玩家（達 {{ majorityThreshold }} 票即刻處決入夜）：
+              3. 點選上票（舉手）玩家（過半不會直接死，可繼續多輪比較票數）：
             </div>
             <div class="grid grid-cols-2 gap-2">
               <button
@@ -3342,18 +3431,19 @@ function tokenBadgeClass(type: TokenType): string {
         <div class="p-4 sm:p-5 border-t border-slate-800 bg-slate-900/95 flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            class="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-medium text-slate-200 cursor-pointer"
-            @click="handleFailedVoteReset"
+            class="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs sm:text-sm font-medium text-slate-200 cursor-pointer"
+            :disabled="!votingNomineeId"
+            @click="finishCurrentNominationRound"
           >
-            未過半／換下一位提名
+            📌 結束本輪（換下一位提名）
           </button>
           <button
             type="button"
             class="flex-1 min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-xs sm:text-sm font-bold text-white transition cursor-pointer"
-            :disabled="!votingNomineeId || !isVoteMajority"
+            :disabled="!effectiveExecutionTargetId"
             @click="handleExecuteFromVoting"
           >
-            ⚖️ 確認處決此玩家（自動入夜）
+            ⚖️ 確認處決待處決者（入夜）
           </button>
         </div>
       </div>
