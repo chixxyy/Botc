@@ -155,12 +155,12 @@ export function calculateRoleInfo(
   if (roleDef.defaultAlignment === 'GOOD') {
     if (spyInPlay) {
       misregistrationWarnings.push(
-        `🕵️ 場上有間諜（${formatPlayerLabel(spyInPlay)}，${spyInPlay.apparentAlive ? '存活' : '已死亡'}）：間諜可合法被視為善良陣營、鎮民或外來者，並可列入對應選項。`
+        `🕵️ 間諜（${formatPlayerLabel(spyInPlay)}）：可合法視為善良／鎮民／外來者`
       );
     }
     if (recluseInPlay) {
       misregistrationWarnings.push(
-        `🎭 場上有陌客（${formatPlayerLabel(recluseInPlay)}，${recluseInPlay.apparentAlive ? '存活' : '已死亡'}）：陌客可合法被視為邪惡陣營、爪牙或惡魔。`
+        `🎭 陌客（${formatPlayerLabel(recluseInPlay)}）：可合法視為邪惡／爪牙／惡魔`
       );
     }
   }
@@ -303,17 +303,6 @@ export function calculateRoleInfo(
           basePairs++;
           pairDetails.push(
             `相鄰邪惡：#${current.seatIndex + 1} ${current.name} & #${next.seatIndex + 1} ${next.name}`
-          );
-        }
-
-        if (current.trueRole === 'recluse' || next.trueRole === 'recluse') {
-          storytellerNotes.push(
-            `座位 #${current.seatIndex + 1} 與 #${next.seatIndex + 1} 包含「陌客」，說書人可決定是否將其視為邪惡並影響對數。`
-          );
-        }
-        if (current.trueRole === 'spy' || next.trueRole === 'spy') {
-          storytellerNotes.push(
-            `座位 #${current.seatIndex + 1} 與 #${next.seatIndex + 1} 包含「間諜」，說書人可決定是否將其視為善良以減少對數。`
           );
         }
       }

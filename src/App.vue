@@ -604,6 +604,7 @@ const NIGHT_TARGET_CONFIG: Partial<Record<RoleId, NightTargetConfig>> = {
     excludeSelf: true,
     aliveOnly: true,
     maxTargets: 1,
+    optional: true,
   },
   innkeeper: {
     label: '選擇今晚保護的 2 位存活玩家（其中 1 位會醉酒）',
@@ -794,6 +795,17 @@ const nightStepMissingRequirement = computed<string | null>(() => {
   return null;
 });
 
+function getButlerMasterLabel(butlerId: string): string | null {
+  const master = store.players.find((p) =>
+    p.tokens.some(
+      (t) =>
+        t.type === 'BUTLER_MASTER' &&
+        (t.sourcePlayerId === butlerId || t.sourcePlayerId === null)
+    )
+  );
+  return master ? `#${master.seatIndex + 1} ${master.name}` : null;
+}
+
 function getNightWakeWarning(
   p: Player,
   isInfoRole?: boolean
@@ -923,13 +935,36 @@ function getNightInfoVisualChips(actor: Player): InfoVisualChip[] {
 
   if (effectiveId === 'chef') {
     return store.sortedPlayers
-      .filter((p) => p.alignment === 'EVIL')
-      .map((p) => ({
-        icon: roleIcon(p.trueRole),
-        label: roleLabel(p.trueRole),
-        playerLabel: `#${p.seatIndex + 1} ${p.name}`,
-        tone: 'rose' as const,
-      }));
+      .filter(
+        (p) =>
+          p.alignment === 'EVIL' ||
+          p.trueRole === 'recluse' ||
+          p.trueRole === 'spy'
+      )
+      .map((p) => {
+        if (p.trueRole === 'spy') {
+          return {
+            icon: roleIcon(p.trueRole),
+            label: '間諜（干擾：可視為善良）',
+            playerLabel: `#${p.seatIndex + 1} ${p.name}`,
+            tone: 'amber' as const,
+          };
+        }
+        if (p.trueRole === 'recluse') {
+          return {
+            icon: roleIcon(p.trueRole),
+            label: '陌客（干擾：可視為邪惡）',
+            playerLabel: `#${p.seatIndex + 1} ${p.name}`,
+            tone: 'amber' as const,
+          };
+        }
+        return {
+          icon: roleIcon(p.trueRole),
+          label: roleLabel(p.trueRole),
+          playerLabel: `#${p.seatIndex + 1} ${p.name}`,
+          tone: 'rose' as const,
+        };
+      });
   }
 
   if (effectiveId === 'grandmother') {
@@ -1219,6 +1254,33 @@ function roleLabel(roleId: RoleId | null): string {
   return roleId ? ROLE_MAP[roleId].name : '未分配';
 }
 
+const isSlayerModalOpen = ref<boolean>(false);
+const slayerShooterId = ref<string>('');
+const slayerTargetId = ref<string>('');
+
+function openSlayerModal(): void {
+  const defaultSlayer =
+    store.sortedPlayers.find(
+      (p) =>
+        p.apparentAlive &&
+        (p.perceivedRole ?? p.trueRole) === 'slayer' &&
+        !p.tokens.some((t) => t.type === 'SLAYER_USED')
+    ) ?? null;
+  slayerShooterId.value = defaultSlayer?.id ?? '';
+  slayerTargetId.value = '';
+  isSlayerModalOpen.value = true;
+}
+
+function handleConfirmSlayerShot(): void {
+  if (!slayerShooterId.value || !slayerTargetId.value) return;
+  const shooterId = slayerShooterId.value;
+  const targetId = slayerTargetId.value;
+  isSlayerModalOpen.value = false;
+  slayerShooterId.value = '';
+  slayerTargetId.value = '';
+  store.useSlayerShot(shooterId, targetId);
+}
+
 function roleIcon(roleId: RoleId | null): string {
   return roleId ? ROLE_MAP[roleId].icon : '❔';
 }
@@ -1446,14 +1508,24 @@ function tokenBadgeClass(type: TokenType): string {
             }}
           </p>
         </div>
-        <button
-          type="button"
-          class="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs sm:text-sm font-bold text-white shrink-0 transition cursor-pointer"
-          :disabled="store.executedTodayPlayerId !== null"
-          @click="openVotingModal()"
-        >
-          ✋ 3. 開啟提名投票彈窗（過半需 {{ majorityThreshold }} 票）
-        </button>
+        <div class="grid grid-cols-4 gap-2 w-full sm:w-auto sm:min-w-[360px] shrink-0">
+          <button
+            type="button"
+            class="col-span-3 min-h-[42px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs sm:text-sm font-bold text-white transition cursor-pointer truncate"
+            :disabled="store.executedTodayPlayerId !== null"
+            @click="openVotingModal()"
+          >
+            ✋ 3. 開啟提名投票（過半 {{ majorityThreshold }} 票）
+          </button>
+          <button
+            type="button"
+            class="col-span-1 min-h-[42px] px-2 py-2 rounded-xl bg-amber-700 hover:bg-amber-600 text-xs sm:text-sm font-bold text-white transition cursor-pointer whitespace-nowrap"
+            title="獵手開槍"
+            @click="openSlayerModal()"
+          >
+            🏹 獵手
+          </button>
+        </div>
       </div>
 
       <!-- Winner Banner -->
@@ -3035,6 +3107,46 @@ function tokenBadgeClass(type: TokenType): string {
               </div>
             </div>
 
+            <!-- Monk Poisoned/Drunk Notice + Manual Text Record -->
+            <div
+              v-if="store.currentNightStep.roleId === 'monk'"
+              class="space-y-2"
+            >
+              <div
+                v-if="!isPlayerHealthy(currentNightActor)"
+                class="rounded-lg border border-amber-500/70 bg-amber-950/55 px-3 py-2 text-xs text-amber-100 space-y-1"
+              >
+                <div class="font-bold text-amber-300">
+                  ⚠️ 僧侶目前中毒／醉酒，保護無效！
+                </div>
+                <p>
+                  系統已允許直接跳過（不掛保護標記），你可於下方打字紀錄他選擇保護誰後直接點下一步。
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-model="nightInfoRecordNote"
+                  type="text"
+                  placeholder="紀錄僧侶選擇保護誰（如：想保 #3 玩家 3，但因中毒無效）"
+                  class="flex-1 min-w-0 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  class="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-xs font-semibold text-white shrink-0 cursor-pointer"
+                  :disabled="!nightInfoRecordNote.trim()"
+                  @click="saveNightInfoRecordForActor(currentNightActor)"
+                >
+                  📝 紀錄
+                </button>
+              </div>
+              <div
+                v-if="store.nightInfoRecords[currentNightActor.id]"
+                class="text-[11px] text-emerald-300 font-semibold"
+              >
+                已紀錄：{{ store.nightInfoRecords[currentNightActor.id] }}
+              </div>
+            </div>
+
             <!-- Selected Targets Display -->
             <div class="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs">
               <span class="text-slate-400">目前使用效果對象：</span>
@@ -3078,9 +3190,9 @@ function tokenBadgeClass(type: TokenType): string {
               </button>
             </div>
 
-            <!-- Fortune Teller: Set Red Herring (柱) -->
+            <!-- Fortune Teller: Set Red Herring (柱) on First Night Only -->
             <div
-              v-if="currentNightTargetConfig.kind === 'FORTUNE_TELLER'"
+              v-if="currentNightTargetConfig.kind === 'FORTUNE_TELLER' && store.phase === 'FIRST_NIGHT'"
               class="rounded-lg border border-rose-700/50 bg-rose-950/25 p-2.5 space-y-2"
             >
               <div class="flex items-center justify-between gap-2 text-xs">
@@ -3124,6 +3236,20 @@ function tokenBadgeClass(type: TokenType): string {
                   </span>
                 </button>
               </div>
+            </div>
+            <div
+              v-else-if="currentNightTargetConfig.kind === 'FORTUNE_TELLER'"
+              class="rounded-lg border border-rose-700/40 bg-rose-950/20 px-3 py-2 text-xs flex items-center justify-between gap-2"
+            >
+              <span class="text-rose-300 font-semibold">🔴 本局紅鯡魚（柱）：</span>
+              <span class="text-rose-100 font-bold">
+                {{
+                  (() => {
+                    const rh = store.players.find((pl) => pl.tokens.some((tok) => tok.type === 'RED_HERRING'));
+                    return rh ? `${roleIcon(displayRoleId(rh))} #${rh.seatIndex + 1} ${rh.name}（維持首夜設定）` : '未設定';
+                  })()
+                }}
+              </span>
             </div>
 
             <!-- Fortune Teller Result -->
@@ -3375,7 +3501,9 @@ function tokenBadgeClass(type: TokenType): string {
                     </span>
                     <span class="block truncate text-[10px] text-slate-400">
                       {{ roleLabel(displayRoleId(voter)) }}
-                      <template v-if="voter.trueRole === 'butler'"> · 🎩需跟主人</template>
+                      <template v-if="displayRoleId(voter) === 'butler'">
+                        · 🎩主人:{{ getButlerMasterLabel(voter.id) ?? '未設' }}
+                      </template>
                     </span>
                   </span>
                 </span>
@@ -3446,6 +3574,78 @@ function tokenBadgeClass(type: TokenType): string {
             ⚖️ 確認處決待處決者（入夜）
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Slayer Daytime Shot Modal -->
+    <div
+      v-if="isSlayerModalOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-3 sm:p-4"
+      @click.self="isSlayerModalOpen = false"
+    >
+      <div class="w-full max-w-md rounded-2xl border border-amber-500/70 bg-slate-900 p-5 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-lg font-extrabold text-amber-300">
+            🏹 獵手白天發動能力（開槍）
+          </h3>
+          <button
+            class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            @click="isSlayerModalOpen = false"
+          >
+            關閉
+          </button>
+        </div>
+
+        <div class="space-y-3">
+          <div class="space-y-1.5">
+            <label class="block text-xs font-semibold text-slate-300">
+              1. 誰宣告發動獵手能力（開槍者）：
+            </label>
+            <select
+              v-model="slayerShooterId"
+              class="w-full min-h-[42px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+            >
+              <option value="" disabled>請選擇開槍玩家</option>
+              <option
+                v-for="p in store.sortedPlayers"
+                :key="`slayer-${p.id}`"
+                :value="p.id"
+                :disabled="!p.apparentAlive"
+              >
+                {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ p.tokens.some((t) => t.type === 'SLAYER_USED') ? '【已開槍】' : !p.apparentAlive ? '【已死】' : '' }}
+              </option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-semibold text-slate-300">
+              2. 射擊目標：
+            </label>
+            <select
+              v-model="slayerTargetId"
+              class="w-full min-h-[42px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+            >
+              <option value="" disabled>請選擇射擊目標</option>
+              <option
+                v-for="p in store.sortedPlayers"
+                :key="`slayer-t-${p.id}`"
+                :value="p.id"
+                :disabled="!p.apparentAlive"
+              >
+                {{ roleIcon(displayRoleId(p)) }} #{{ p.seatIndex + 1 }} {{ p.name }}（{{ roleLabel(displayRoleId(p)) }}{{ p.trueRole === 'drunk' ? '·酒鬼' : '' }}）{{ !p.apparentAlive ? '【已死】' : '' }}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="w-full min-h-[44px] rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-bold text-white transition cursor-pointer"
+          :disabled="!slayerShooterId || !slayerTargetId"
+          @click="handleConfirmSlayerShot"
+        >
+          🏹 確認開槍（寫入紀錄並結算）
+        </button>
       </div>
     </div>
 

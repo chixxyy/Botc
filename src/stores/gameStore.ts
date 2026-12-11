@@ -342,7 +342,16 @@ export const useGameStore = defineStore('game', () => {
       .map((roleDef) => {
         const matchedPlayers = sortedPlayers.value.filter((p) => {
           const effectiveRole = p.perceivedRole ?? p.trueRole;
-          return effectiveRole === roleDef.id;
+          if (effectiveRole !== roleDef.id) return false;
+          if (
+            (roleDef.id === 'ravenkeeper' || roleDef.id === 'sage') &&
+            phase.value === 'NIGHT'
+          ) {
+            return pendingNightDeaths.value.some(
+              (d) => d.targetPlayerId === p.id && !d.prevented
+            );
+          }
+          return true;
         });
         return { role: roleDef, players: matchedPlayers };
       })
@@ -1460,12 +1469,103 @@ export const useGameStore = defineStore('game', () => {
     appendLog('說書人已接手魔典，進入首夜（已配置 3 個惡魔偽裝）');
   }
 
+  function formatPlayerWithRole(player: Player): string {
+    const shownId =
+      player.trueRole === 'drunk'
+        ? (player.perceivedRole ?? player.trueRole)
+        : player.trueRole;
+    const roleText = shownId ? `${ROLE_MAP[shownId].icon}${ROLE_MAP[shownId].name}` : '未分配';
+    const suffix = player.trueRole === 'drunk' ? '·酒鬼' : '';
+    return `${player.name}（${roleText}${suffix}）`;
+  }
+
   function recordNightInfo(playerId: string, summary: string): void {
     const player = findPlayer(playerId);
     if (!player) return;
     saveSnapshot();
     nightInfoRecords.value[playerId] = summary;
-    appendLog(`紀錄 ${player.name} 夜間獲得資訊：${summary}`);
+    appendLog(`紀錄 ${formatPlayerWithRole(player)} 夜間獲得資訊：${summary}`);
+  }
+
+  function useSlayerShot(shooterId: string, targetId: string): void {
+    if (phase.value !== 'DAY') return;
+    const shooter = findPlayer(shooterId);
+    const target = findPlayer(targetId);
+    if (!shooter || !target || !shooter.apparentAlive) return;
+
+    saveSnapshot();
+    const isRealSlayer = shooter.trueRole === 'slayer';
+    const alreadyUsed = hasToken(shooter, 'SLAYER_USED');
+    if (isRealSlayer && !alreadyUsed) {
+      shooter.tokens.push({
+        id: createId('tok'),
+        type: 'SLAYER_USED',
+        sourcePlayerId: target.id,
+        expiresAt: 'PERMANENT',
+        note: `射擊 ${target.name}`,
+      });
+    }
+
+    const isDemonTarget =
+      target.trueRole !== null && ROLE_MAP[target.trueRole].team === 'Demon';
+    const hit =
+      isRealSlayer &&
+      !alreadyUsed &&
+      isPlayerHealthy(shooter) &&
+      isDemonTarget &&
+      target.apparentAlive;
+
+    appendLog(
+      `🏹 獵手開槍：${formatPlayerWithRole(shooter)} 射擊 ${formatPlayerWithRole(target)} → ${
+        hit ? '命中惡魔！目標立即死亡' : '未造成死亡'
+      }`
+    );
+
+    if (hit) {
+      applyDeathToPlayer(target, '獵手白天開槍命中', false);
+      if (winner.value) {
+        pendingAnnouncement.value = {
+          title: '🏆 獵手開槍結果公告',
+          publicLines: [
+            `「${shooter.name} 宣告發動獵手能力射擊 ${target.name}！${target.name} 立即死亡！」`,
+            `「遊戲結束！${winner.value === 'GOOD' ? '善良陣營' : '邪惡陣營'}獲勝！」`,
+          ],
+          storytellerDetails: [
+            `🏹 ${formatPlayerWithRole(shooter)} 擊殺惡魔 ${formatPlayerWithRole(target)}。`,
+            winReason.value ?? '觸發勝負條件。',
+          ],
+        };
+      } else {
+        pendingAnnouncement.value = {
+          title: '🏹 獵手開槍結果公告',
+          publicLines: [
+            `「${shooter.name} 宣告發動獵手能力射擊 ${target.name}！${target.name} 立即死亡！」`,
+          ],
+          storytellerDetails: [
+            `🏹 ${formatPlayerWithRole(shooter)} 擊殺 ${formatPlayerWithRole(target)}（注意：場上仍有其他惡魔或猩紅女郎接班）。`,
+          ],
+        };
+      }
+      return;
+    }
+
+    const reason = !isRealSlayer
+      ? `${shooter.name} 並非真實獵手（假跳／酒鬼）。`
+      : alreadyUsed
+        ? `${shooter.name} 的獵手能力先前已使用過。`
+        : !isPlayerHealthy(shooter)
+          ? `${shooter.name} 目前處於中毒／醉酒狀態，能力無效。`
+          : target.trueRole === 'recluse'
+            ? `${target.name} 為「陌客」（若說書人判定視為惡魔也可改為死亡，需手動標記）。`
+            : `${target.name} 並非惡魔。`;
+
+    pendingAnnouncement.value = {
+      title: '🏹 獵手開槍結果公告',
+      publicLines: [
+        `「${shooter.name} 宣告發動獵手能力射擊 ${target.name}，但什麼事也沒有發生。」`,
+      ],
+      storytellerDetails: [reason],
+    };
   }
 
   function triggerVirginNomination(
@@ -1579,6 +1679,7 @@ export const useGameStore = defineStore('game', () => {
     changePlayerRole,
     useGhostVote,
     recordNightInfo,
+    useSlayerShot,
     triggerVirginNomination,
     getPlayerInfo,
   };
