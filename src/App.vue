@@ -322,6 +322,7 @@ const votingNominatorId = ref<string>('');
 const votingNomineeId = ref<string>('');
 const votingVoterIds = ref<string[]>([]);
 const virginNotice = ref<string>('');
+const butlerNotice = ref<string>('');
 const onTheBlockPlayerId = ref<string | null>(null);
 const onTheBlockVotes = ref<number>(0);
 const isTieOnBlock = ref<boolean>(false);
@@ -416,17 +417,38 @@ function openVotingModal(preselectNomineeId?: string): void {
   votingNomineeId.value = preselectNomineeId ?? '';
   votingVoterIds.value = [];
   virginNotice.value = '';
+  butlerNotice.value = '';
   isVotingModalOpen.value = true;
 }
 
 function toggleVoter(playerId: string): void {
+  butlerNotice.value = '';
   const player = store.players.find((p) => p.id === playerId);
   if (!player) return;
   if (!player.apparentAlive && !player.hasGhostVote) return;
 
+  const lockReason = getButlerVoteLockReason(player);
+  if (lockReason) {
+    butlerNotice.value = `🎩 管家防呆：#${player.seatIndex + 1} ${player.name} 目前無法上票（${lockReason}）。`;
+    return;
+  }
+
   const idx = votingVoterIds.value.indexOf(playerId);
   if (idx >= 0) {
     votingVoterIds.value.splice(idx, 1);
+    // 若取消投票者是健康管家的主人，同步取消該管家的票
+    const affectedButlers = store.players.filter((b) => {
+      if (b.trueRole !== 'butler' || !isPlayerHealthy(b)) return false;
+      const master = getButlerMasterPlayer(b.id);
+      return master?.id === playerId && votingVoterIds.value.includes(b.id);
+    });
+    if (affectedButlers.length > 0) {
+      for (const b of affectedButlers) {
+        const bIdx = votingVoterIds.value.indexOf(b.id);
+        if (bIdx >= 0) votingVoterIds.value.splice(bIdx, 1);
+      }
+      butlerNotice.value = `🎩 主人 #${player.seatIndex + 1} ${player.name} 已取消上票，系統自動同步取消管家（${affectedButlers.map((b) => b.name).join('、')}）的投票。`;
+    }
   } else {
     votingVoterIds.value.push(playerId);
   }
@@ -795,15 +817,32 @@ const nightStepMissingRequirement = computed<string | null>(() => {
   return null;
 });
 
-function getButlerMasterLabel(butlerId: string): string | null {
-  const master = store.players.find((p) =>
-    p.tokens.some(
-      (t) =>
-        t.type === 'BUTLER_MASTER' &&
-        (t.sourcePlayerId === butlerId || t.sourcePlayerId === null)
-    )
+function getButlerMasterPlayer(butlerId: string): Player | null {
+  return (
+    store.players.find((p) =>
+      p.tokens.some(
+        (t) =>
+          t.type === 'BUTLER_MASTER' &&
+          (t.sourcePlayerId === butlerId || t.sourcePlayerId === null)
+      )
+    ) ?? null
   );
+}
+
+function getButlerMasterLabel(butlerId: string): string | null {
+  const master = getButlerMasterPlayer(butlerId);
   return master ? `#${master.seatIndex + 1} ${master.name}` : null;
+}
+
+function getButlerVoteLockReason(voter: Player): string | null {
+  if (voter.trueRole !== 'butler') return null;
+  if (!isPlayerHealthy(voter)) return null;
+  const master = getButlerMasterPlayer(voter.id);
+  if (!master) return '尚未指定主人';
+  if (!votingVoterIds.value.includes(master.id)) {
+    return `主人 #${master.seatIndex + 1} ${master.name} 尚未上票`;
+  }
+  return null;
 }
 
 function getNightWakeWarning(
@@ -1292,6 +1331,13 @@ function teamBadgeClass(roleId: RoleId | null): string {
   if (team === 'Outsider') return 'bg-teal-900/70 text-teal-200 border border-teal-700/60';
   if (team === 'Minion') return 'bg-amber-900/70 text-amber-200 border border-amber-700/60';
   return 'bg-rose-900/80 text-rose-200 border border-rose-700/60';
+}
+
+function canRemoveToken(tok: { type: TokenType; expiresAt: TokenExpiration }): boolean {
+  if ((tok.type === 'DRUNK' || tok.type === 'MINSTREL_DRUNK') && tok.expiresAt === 'PERMANENT') {
+    return false;
+  }
+  return true;
 }
 
 function tokenBadgeClass(type: TokenType): string {
@@ -2108,16 +2154,20 @@ function tokenBadgeClass(type: TokenType): string {
 
               <!-- Tokens -->
               <div v-if="player.tokens.length > 0" class="mt-2.5 flex flex-wrap gap-1.5">
-                <button
+                <component
+                  :is="canRemoveToken(tok) ? 'button' : 'span'"
                   v-for="tok in player.tokens"
                   :key="tok.id"
-                  class="text-xs px-2 py-0.5 rounded cursor-pointer"
-                  :class="tokenBadgeClass(tok.type)"
-                  title="點擊移除標記"
-                  @click.stop="store.removeToken(player.id, tok.id)"
+                  class="text-xs px-2 py-0.5 rounded"
+                  :class="[
+                    tokenBadgeClass(tok.type),
+                    canRemoveToken(tok) ? 'cursor-pointer' : 'cursor-default',
+                  ]"
+                  :title="canRemoveToken(tok) ? '點擊移除標記' : '依規則不可手動移除（誤觸請使用復原）'"
+                  @click.stop="canRemoveToken(tok) && store.removeToken(player.id, tok.id)"
                 >
-                  {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）×
-                </button>
+                  {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）<template v-if="canRemoveToken(tok)">×</template>
+                </component>
               </div>
 
               <!-- Quick Actions -->
@@ -2570,15 +2620,19 @@ function tokenBadgeClass(type: TokenType): string {
             無任何狀態標記
           </div>
           <div v-else class="flex flex-wrap gap-1.5">
-            <button
+            <component
+              :is="canRemoveToken(tok) ? 'button' : 'span'"
               v-for="tok in selectedPlayer.tokens"
               :key="tok.id"
-              class="min-h-[34px] text-xs px-2.5 py-1 rounded-lg cursor-pointer"
-              :class="tokenBadgeClass(tok.type)"
-              @click="store.removeToken(selectedPlayer.id, tok.id)"
+              class="min-h-[34px] inline-flex items-center text-xs px-2.5 py-1 rounded-lg"
+              :class="[
+                tokenBadgeClass(tok.type),
+                canRemoveToken(tok) ? 'cursor-pointer' : 'cursor-default',
+              ]"
+              @click="canRemoveToken(tok) && store.removeToken(selectedPlayer.id, tok.id)"
             >
-              {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）×
-            </button>
+              {{ TOKEN_LABELS[tok.type] }}（{{ EXPIRATION_LABELS[tok.expiresAt] }}）<template v-if="canRemoveToken(tok)">×</template>
+            </component>
           </div>
         </div>
 
@@ -3472,6 +3526,13 @@ function tokenBadgeClass(type: TokenType): string {
             ⚡ {{ virginNotice }}
           </div>
 
+          <div
+            v-if="butlerNotice"
+            class="rounded-xl border border-sky-500/70 bg-sky-950/50 px-3 py-2 text-xs text-sky-200 font-medium"
+          >
+            {{ butlerNotice }}
+          </div>
+
           <!-- 3. Voters Grid -->
           <div class="space-y-2 pt-2 border-t border-slate-800">
             <div class="text-xs font-semibold text-slate-300">
@@ -3482,11 +3543,12 @@ function tokenBadgeClass(type: TokenType): string {
                 v-for="voter in store.sortedPlayers"
                 :key="voter.id"
                 type="button"
-                :disabled="!voter.apparentAlive && !voter.hasGhostVote"
+                :disabled="(!voter.apparentAlive && !voter.hasGhostVote) || Boolean(getButlerVoteLockReason(voter))"
+                :title="getButlerVoteLockReason(voter) ?? undefined"
                 class="flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 text-left text-xs transition"
                 :class="
-                  !voter.apparentAlive && !voter.hasGhostVote
-                    ? 'border-slate-800 bg-slate-950/30 opacity-40 cursor-not-allowed'
+                  (!voter.apparentAlive && !voter.hasGhostVote) || Boolean(getButlerVoteLockReason(voter))
+                    ? 'border-slate-800 bg-slate-950/30 opacity-45 cursor-not-allowed'
                     : votingVoterIds.includes(voter.id)
                       ? 'border-amber-500 bg-amber-950/70 text-amber-100 ring-1 ring-amber-500/50 cursor-pointer'
                       : 'border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-600 cursor-pointer'
@@ -3511,8 +3573,14 @@ function tokenBadgeClass(type: TokenType): string {
                   <template v-if="!voter.apparentAlive && !voter.hasGhostVote">
                     <span class="text-slate-500">👻已用</span>
                   </template>
+                  <template v-else-if="getButlerVoteLockReason(voter)">
+                    <span class="text-rose-300">🔒需主人</span>
+                  </template>
                   <template v-else-if="votingVoterIds.includes(voter.id)">
                     <span class="text-amber-300">✋ 上票</span>
+                  </template>
+                  <template v-else-if="voter.trueRole === 'butler' && !isPlayerHealthy(voter)">
+                    <span class="text-amber-300">⚠️毒/醉可投</span>
                   </template>
                   <template v-else-if="!voter.apparentAlive">
                     <span class="text-purple-300">👻有票</span>
